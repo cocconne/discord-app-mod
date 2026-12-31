@@ -23,6 +23,7 @@ import argparse
 import json
 import plistlib
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -142,9 +143,10 @@ def find_cyan_tools(cyan: str) -> tuple[str, str, Path | None]:
     zero_req: Path | None = None
 
     script = Path(shutil.which(cyan) or cyan)
-    python = script.read_text(errors="ignore").splitlines()[0].removeprefix("#!").strip() if script.is_file() else sys.executable
+    shebang = script.read_text(errors="ignore").splitlines()[0].removeprefix("#!").strip() if script.is_file() else ""
+    python_cmd = shlex.split(shebang) if shebang else [sys.executable]
     result = subprocess.run(
-        [python, "-c", "import cyan.tbhutils as t; a, b = t.get_tools_dir(); print(a); print(b)"],
+        [*python_cmd, "-c", "import cyan.tbhutils as t; a, b = t.get_tools_dir(); print(a); print(b)"],
         capture_output=True, text=True,
     )
     if result.returncode == 0:
