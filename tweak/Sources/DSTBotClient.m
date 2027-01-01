@@ -274,6 +274,20 @@ static NSData *DSTNativeBlacklistedStubBody(NSString *path) {
 
     NSMutableURLRequest *rewritten = [original mutableCopy];
     [NSURLProtocol setProperty:@YES forKey:kDSTBotHandledProperty inRequest:rewritten];
+    if (rewritten.HTTPBody == nil && rewritten.HTTPBodyStream != nil) {
+        NSInputStream *stream = rewritten.HTTPBodyStream;
+        NSMutableData *bodyData = [NSMutableData data];
+        uint8_t buf[16384];
+        [stream open];
+        while (stream.hasBytesAvailable && bodyData.length < 25 * 1024 * 1024) {
+            NSInteger n = [stream read:buf maxLength:sizeof(buf)];
+            if (n <= 0) break;
+            [bodyData appendBytes:buf length:(NSUInteger)n];
+        }
+        [stream close];
+        rewritten.HTTPBody = bodyData;
+        rewritten.HTTPBodyStream = nil;
+    }
     if (rawToken.length) {
         [rewritten setValue:[@"Bot " stringByAppendingString:rawToken] forHTTPHeaderField:@"Authorization"];
     }
@@ -291,6 +305,13 @@ static NSData *DSTNativeBlacklistedStubBody(NSString *path) {
         if (error) {
             [strongSelf.client URLProtocol:strongSelf didFailWithError:error];
             return;
+        }
+        if ([response isKindOfClass:NSHTTPURLResponse.class]) {
+            NSInteger status = ((NSHTTPURLResponse *)response).statusCode;
+            if (status >= 400 && ([original.URL.path containsString:@"/attachments"] || [original.URL.path containsString:@"/messages"])) {
+                NSString *snippet = data.length ? [[NSString alloc] initWithData:[data subdataWithRange:NSMakeRange(0, MIN((NSUInteger)240, data.length))] encoding:NSUTF8StringEncoding] : @"";
+                DSTLogNative(@"Bot native HTTP %ld on %@ %@: %@", (long)status, original.HTTPMethod, original.URL.path, snippet ?: @"");
+            }
         }
         if (response) {
             [strongSelf.client URLProtocol:strongSelf didReceiveResponse:response cacheStoragePolicy:NSURLCacheStorageNotAllowed];

@@ -124,16 +124,23 @@ function writeProtoEarlyAndPersist(botId: string, slot: "1" | "2", value: string
     } catch { }
 }
 
-/**
- * Resolves user-only Discord endpoints (`code: 20001: Bots cannot use this endpoint`),
- * mirroring DiscordBotClient's local Express APIServer directly inside React Native.
- */
-async function resolveBotMockOrCompositeRoute(
+function isAsyncCompositeRoute(method: string, apiPath: string): boolean {
+    if (method.toUpperCase() !== "GET") return false;
+    return (
+        /^\/users\/[^/]+\/profile$/.test(apiPath) ||
+        /^\/channels\/\d+\/threads\/search$/.test(apiPath) ||
+        /^\/(?:channels|guilds)\/\d+\/messages\/search$/.test(apiPath) ||
+        apiPath === "/users/@me/emojis"
+    );
+}
+
+/** Synchronous mock resolver for user-only endpoints so normal XHRs (like file uploads) never defer `origSend`. */
+function resolveSyncBotMockRoute(
     method: string,
     route: ParsedDiscordRoute,
     botToken: string,
     requestBody?: string | null,
-): Promise<MockResponse | null> {
+): MockResponse | null {
     const path = route.apiPath;
     const upper = method.toUpperCase();
     const botId = extractIdFromToken(botToken) ?? getActiveBotId() ?? "0";
@@ -181,56 +188,7 @@ async function resolveBotMockOrCompositeRoute(
         }
     }
 
-    // 4. User Profile Sheet (/users/@me/profile and /users/:id/profile)
-    const profileMatch = path.match(/^\/users\/([^/]+)\/profile$/);
-    if (profileMatch && upper === "GET") {
-        const { synthesizeUserProfile } = require("./api");
-        const profile = await synthesizeUserProfile(
-            profileMatch[1],
-            route.searchParams.get("guild_id"),
-            botToken,
-        );
-        return { status: 200, body: profile };
-    }
-
-    // 5. Forum & Thread search (/channels/:id/threads/search)
-    const threadSearchMatch = path.match(/^\/channels\/(\d+)\/threads\/search$/);
-    if (threadSearchMatch && upper === "GET") {
-        const { synthesizeThreadsSearch } = require("./api");
-        const data = await synthesizeThreadsSearch(threadSearchMatch[1], route.searchParams, botToken);
-        return { status: 200, body: data };
-    }
-
-    // 6. Channel & Guild message search (/channels/:id/messages/search, /guilds/:id/messages/search)
-    const chanSearchMatch = path.match(/^\/channels\/(\d+)\/messages\/search$/);
-    if (chanSearchMatch && upper === "GET") {
-        const { synthesizeMessagesSearch } = require("./api");
-        const data = await synthesizeMessagesSearch(chanSearchMatch[1], route.searchParams, botToken);
-        return { status: 200, body: data };
-    }
-    const guildSearchMatch = path.match(/^\/guilds\/(\d+)\/messages\/search$/);
-    if (guildSearchMatch && upper === "GET") {
-        const { synthesizeMessagesSearch } = require("./api");
-        const data = await synthesizeMessagesSearch(null, route.searchParams, botToken);
-        return { status: 200, body: data };
-    }
-
-    // 7. Application Emojis shortcut (/users/@me/emojis -> /applications/:id/emojis)
-    if (path === "/users/@me/emojis" && upper === "GET") {
-        const appId = botRuntime.appIdsByBotId.get(botId) || botId;
-        const rawFetch = (globalThis as any)[BYPASS_FETCH_SYMBOL] ?? globalThis.fetch;
-        try {
-            const r = await rawFetch(`https://discord.com/api/v10/applications/${appId}/emojis`, {
-                headers: { Authorization: `Bot ${botToken}`, "User-Agent": BOT_USER_AGENT },
-            });
-            const j = await r.json();
-            return { status: 200, body: Array.isArray(j?.items) ? j.items : [] };
-        } catch {
-            return { status: 200, body: [] };
-        }
-    }
-
-    // 8. Static user-only endpoints that return 20001 for bots
+    // 4. Static user-only endpoints that return 20001 for bots
     if (
         path === "/users/@me/relationships" ||
         path === "/users/@me/connections" ||
@@ -309,6 +267,70 @@ async function resolveBotMockOrCompositeRoute(
     for (const frag of emptyObjectFragments) {
         if (path.includes(frag)) {
             return { status: 200, body: {} };
+        }
+    }
+
+    return null;
+}
+
+/**
+ * Resolves async composite user-only endpoints (`/profile`, `/threads/search`, `/messages/search`, `/users/@me/emojis`).
+ */
+async function resolveBotMockOrCompositeRoute(
+    method: string,
+    route: ParsedDiscordRoute,
+    botToken: string,
+    requestBody?: string | null,
+): Promise<MockResponse | null> {
+    const syncMock = resolveSyncBotMockRoute(method, route, botToken, requestBody);
+    if (syncMock) return syncMock;
+
+    const path = route.apiPath;
+    const upper = method.toUpperCase();
+    const botId = extractIdFromToken(botToken) ?? getActiveBotId() ?? "0";
+
+    const profileMatch = path.match(/^\/users\/([^/]+)\/profile$/);
+    if (profileMatch && upper === "GET") {
+        const { synthesizeUserProfile } = require("./api");
+        const profile = await synthesizeUserProfile(
+            profileMatch[1],
+            route.searchParams.get("guild_id"),
+            botToken,
+        );
+        return { status: 200, body: profile };
+    }
+
+    const threadSearchMatch = path.match(/^\/channels\/(\d+)\/threads\/search$/);
+    if (threadSearchMatch && upper === "GET") {
+        const { synthesizeThreadsSearch } = require("./api");
+        const data = await synthesizeThreadsSearch(threadSearchMatch[1], route.searchParams, botToken);
+        return { status: 200, body: data };
+    }
+
+    const chanSearchMatch = path.match(/^\/channels\/(\d+)\/messages\/search$/);
+    if (chanSearchMatch && upper === "GET") {
+        const { synthesizeMessagesSearch } = require("./api");
+        const data = await synthesizeMessagesSearch(chanSearchMatch[1], route.searchParams, botToken);
+        return { status: 200, body: data };
+    }
+    const guildSearchMatch = path.match(/^\/guilds\/(\d+)\/messages\/search$/);
+    if (guildSearchMatch && upper === "GET") {
+        const { synthesizeMessagesSearch } = require("./api");
+        const data = await synthesizeMessagesSearch(null, route.searchParams, botToken);
+        return { status: 200, body: data };
+    }
+
+    if (path === "/users/@me/emojis" && upper === "GET") {
+        const appId = botRuntime.appIdsByBotId.get(botId) || botId;
+        const rawFetch = (globalThis as any)[BYPASS_FETCH_SYMBOL] ?? globalThis.fetch;
+        try {
+            const r = await rawFetch(`https://discord.com/api/v10/applications/${appId}/emojis`, {
+                headers: { Authorization: `Bot ${botToken}`, "User-Agent": BOT_USER_AGENT },
+            });
+            const j = await r.json();
+            return { status: 200, body: Array.isArray(j?.items) ? j.items : [] };
+        } catch {
+            return { status: 200, body: [] };
         }
     }
 
@@ -470,17 +492,45 @@ export function installEarlyBotNetworkHooks() {
             } catch { }
 
             const bodyText = typeof body === "string" ? body : null;
-            resolveBotMockOrCompositeRoute(meta.method, route, botToken, bodyText)
-                .then(mocked => {
-                    if (!mocked) {
+
+            // 1. Synchronous mock check (zero Promise delay for normal endpoints & file uploads!)
+            const syncMock = resolveSyncBotMockRoute(meta.method, route, botToken, bodyText);
+            if (syncMock) {
+                deliverMockXhrResponse(this, syncMock);
+                return;
+            }
+
+            // 2. Async composite routes (/profile, /threads/search, /messages/search, /users/@me/emojis)
+            if (isAsyncCompositeRoute(meta.method, route.apiPath)) {
+                resolveBotMockOrCompositeRoute(meta.method, route, botToken, bodyText)
+                    .then(mocked => {
+                        if (!mocked) {
+                            origSend.call(this, body);
+                            return;
+                        }
+                        deliverMockXhrResponse(this, mocked);
+                    })
+                    .catch(() => {
                         origSend.call(this, body);
-                        return;
-                    }
-                    deliverMockXhrResponse(this, mocked);
-                })
-                .catch(() => {
-                    origSend.call(this, body);
-                });
+                    });
+                return;
+            }
+
+            // 3. Normal Discord Bot API request (including /attachments & /messages): run synchronously!
+            if (route.apiPath.includes("/attachments") || route.apiPath.includes("/messages")) {
+                try {
+                    this.addEventListener?.("load", () => {
+                        if (this.status >= 400) {
+                            try {
+                                require("@/lib/logger").logger.warn(
+                                    `[BotNet] ${meta.method} ${route.apiPath} -> HTTP ${this.status}: ${String(this.responseText ?? "").slice(0, 240)}`,
+                                );
+                            } catch { }
+                        }
+                    });
+                } catch { }
+            }
+            return origSend.call(this, body);
         };
     }
 }
