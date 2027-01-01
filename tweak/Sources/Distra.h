@@ -200,3 +200,5 @@ BOOL DSTBotClientSetConfig(NSDictionary *config, NSError **error);
 NSURLSessionConfiguration *DSTBotClientWrapSessionConfiguration(NSURLSessionConfiguration *configuration);
 /** Executes a clean Discord REST API call with `Authorization: Bot <token>`. */
 void DSTBotClientFetchAPI(NSDictionary *options, void (^done)(id result, NSString *error));
+/** Posts a local iOS banner notification (used for incoming Bot DMs while backgrounded). */
+void DSTBotClientPostLocalNotification(NSString *title, NSString *body);

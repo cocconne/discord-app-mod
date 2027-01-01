@@ -11,6 +11,7 @@
 //      Discord's REST API cleanly outside Discord's patched XHR stack.
 
 #import "Distra.h"
+#import <UserNotifications/UserNotifications.h>
 
 static NSString *const kDSTBotHandledProperty = @"dev.distra.botclient.handled";
 static NSString *const kDSTDefaultBotUserAgent = @"DiscordBot (https://github.com/Distra-client/Distra-iOS, " DISTRA_TWEAK_VERSION ")";
@@ -375,4 +376,20 @@ void DSTBotClientFetchAPI(NSDictionary *options, void (^done)(id result, NSStrin
             @"body": text,
         }, nil);
     }] resume];
+}
+
+void DSTBotClientPostLocalNotification(NSString *title, NSString *body) {
+    if (![title isKindOfClass:NSString.class] && ![body isKindOfClass:NSString.class]) return;
+    UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
+    [center requestAuthorizationWithOptions:(UNAuthorizationOptionAlert | UNAuthorizationOptionSound | UNAuthorizationOptionBadge)
+                          completionHandler:^(BOOL granted, NSError *error) {
+        if (!granted) return;
+        UNMutableNotificationContent *content = [UNMutableNotificationContent new];
+        content.title = [title isKindOfClass:NSString.class] ? title : @"Discord Bot";
+        content.body = [body isKindOfClass:NSString.class] ? body : @"New message";
+        content.sound = [UNNotificationSound defaultSound];
+        NSString *identifier = [NSString stringWithFormat:@"distra-bot-%@", NSUUID.UUID.UUIDString];
+        UNNotificationRequest *request = [UNNotificationRequest requestWithIdentifier:identifier content:content trigger:nil];
+        [center addNotificationRequest:request withCompletionHandler:nil];
+    }];
 }

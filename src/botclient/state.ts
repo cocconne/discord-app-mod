@@ -199,28 +199,71 @@ export function removeSavedAccount(accountId: string) {
 export function saveCachedDMChannel(botId: string, channel: any) {
     if (!botStore.preferences.saveDirectMessages) return;
     if (!botId || !channel?.id || channel.type !== 1) return;
-    const rawRecipients = Array.isArray(channel.recipients)
-        ? channel.recipients
-        : Array.isArray(channel.rawRecipients)
-            ? channel.rawRecipients
-            : [];
-    const recipients = rawRecipients
-        .filter((r: any) => r && typeof r.id === "string")
-        .map((r: any) => ({
-            id: r.id,
-            username: r.username ?? "Unknown",
-            global_name: r.global_name ?? r.globalName ?? null,
-            discriminator: r.discriminator ?? "0",
-            avatar: r.avatar ?? null,
-            bot: Boolean(r.bot),
-            public_flags: r.public_flags ?? r.publicFlags ?? 0,
-        }));
-    const recipient_ids = recipients.map((r: any) => String(r.id));
+
+    const existing = botStore.dms?.[botId]?.[channel.id];
+    const rawList: any[] = [];
+    if (Array.isArray(channel.rawRecipients) && channel.rawRecipients.length) {
+        rawList.push(...channel.rawRecipients);
+    }
+    if (Array.isArray(channel.recipients) && channel.recipients.length) {
+        rawList.push(...channel.recipients);
+    }
+    if (Array.isArray(channel.recipient_ids) && channel.recipient_ids.length) {
+        rawList.push(...channel.recipient_ids);
+    }
+
+    const byId = new Map<string, CachedDMChannel["recipients"][number]>();
+    // Start with previously saved recipients so a sparse CHANNEL_CREATE never wipes usernames into "???"
+    for (const prev of existing?.recipients ?? []) {
+        if (prev?.id) byId.set(String(prev.id), prev);
+    }
+
+    let UserStore: any;
+    try {
+        UserStore = (globalThis as any).distra?.metro?.findByStoreName?.("UserStore");
+    } catch { }
+
+    for (const item of rawList) {
+        if (typeof item === "string" && /^\d+$/.test(item)) {
+            if (!byId.has(item)) {
+                const u = UserStore?.getUser?.(item);
+                if (u?.id) {
+                    byId.set(item, {
+                        id: String(u.id),
+                        username: u.username ?? "Unknown",
+                        global_name: u.globalName ?? u.global_name ?? null,
+                        discriminator: u.discriminator ?? "0",
+                        avatar: u.avatar ?? null,
+                        bot: Boolean(u.bot),
+                        public_flags: u.publicFlags ?? u.public_flags ?? 0,
+                    });
+                }
+            }
+        } else if (item && typeof item === "object" && typeof item.id === "string") {
+            const id = String(item.id);
+            const prev = byId.get(id);
+            byId.set(id, {
+                id,
+                username: item.username ?? prev?.username ?? "Unknown",
+                global_name: item.global_name ?? item.globalName ?? prev?.global_name ?? null,
+                discriminator: item.discriminator ?? prev?.discriminator ?? "0",
+                avatar: item.avatar ?? prev?.avatar ?? null,
+                bot: item.bot !== undefined ? Boolean(item.bot) : Boolean(prev?.bot),
+                public_flags: item.public_flags ?? item.publicFlags ?? prev?.public_flags ?? 0,
+            });
+        }
+    }
+
+    const recipients = [...byId.values()];
+    const recipient_ids = recipients.length
+        ? recipients.map(r => r.id)
+        : (Array.isArray(channel.recipient_ids) ? channel.recipient_ids.map(String) : (existing?.recipient_ids ?? []));
+
     if (!botStore.dms[botId]) botStore.dms[botId] = {};
     botStore.dms[botId][channel.id] = {
-        id: channel.id,
+        id: String(channel.id),
         type: 1,
-        last_message_id: channel.last_message_id ?? channel.lastMessageId ?? null,
+        last_message_id: channel.last_message_id ?? channel.lastMessageId ?? existing?.last_message_id ?? null,
         recipient_ids,
         recipients,
         updatedAt: Date.now(),

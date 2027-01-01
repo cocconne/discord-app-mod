@@ -6,9 +6,11 @@
 // `voiceStateUpdate`) and `FluxDispatcher`, guarded strictly by `isBotAuthorization(token)` so
 // normal User sessions execute 100% unmodified stock Discord code.
 
+import { callNative, isBridgeAvailable } from "@/core/bridge";
 import { Logger } from "@/lib/logger";
 import { corePatcher } from "@/lib/patcher";
 import { byProps, findByProps, findByStoreName, fromPredicate, waitFor } from "@/metro";
+import { ReactNative } from "@/metro/common";
 import { showToast } from "@/ui/toasts";
 
 import {
@@ -200,6 +202,28 @@ function hydrateBotReadyPayload(data: any, token?: string) {
         }
     }
     data.users = existingUsers;
+
+    // Self-heal any previously cached DM channels whose recipients were missing (e.g. showing "???")
+    if (token) {
+        const cleanTok = normalizeBotToken(token);
+        const missingRecipientDMs = cachedDMs.filter(dm => !dm.recipients?.length || !dm.recipient_ids?.length);
+        if (missingRecipientDMs.length) {
+            setTimeout(() => {
+                const FluxDispatcher = findByProps("_interceptors", "dispatch");
+                for (const dm of missingRecipientDMs) {
+                    void botFetchJson<any>(`/channels/${dm.id}`, cleanTok).then(res => {
+                        if (res.ok && res.data?.id) {
+                            if (!Array.isArray(res.data.recipient_ids) && Array.isArray(res.data.recipients)) {
+                                res.data.recipient_ids = res.data.recipients.map((r: any) => r?.id).filter(Boolean);
+                            }
+                            saveCachedDMChannel(botId, res.data);
+                            FluxDispatcher?.dispatch?.({ type: "CHANNEL_CREATE", channel: res.data });
+                        }
+                    }).catch(() => { });
+                }
+            }, 800);
+        }
+    }
 
     return data;
 }
@@ -570,9 +594,14 @@ export function patchGatewaySocketPrototype(socketOrProto: any) {
                 if (isFromOtherUser) {
                     const sender = data.author.global_name || data.author.username || "DM";
                     const preview = typeof data.content === "string" && data.content.trim()
-                        ? data.content.trim().slice(0, 60)
+                        ? data.content.trim().slice(0, 120)
                         : "[Attachment / Embed]";
-                    showToast(`💬 ${sender}: ${preview}`);
+                    const isBackground = ReactNative?.AppState?.currentState && ReactNative.AppState.currentState !== "active";
+                    if (isBackground && isBridgeAvailable()) {
+                        void callNative("bot.notify", sender, preview).catch(() => { });
+                    } else {
+                        showToast(`💬 ${sender}: ${preview.slice(0, 60)}`);
+                    }
                 }
 
                 const ChannelStore = findByStoreName("ChannelStore");

@@ -163,6 +163,10 @@ static NSDictionary<NSString *, DSTHandler> *DSTHandlers(void) {
             @"bot.fetchApi": ^(NSArray *args, DSTDone done) {
                 DSTBotClientFetchAPI(DSTArg(args, 0), done);
             },
+            @"bot.notify": ^(NSArray *args, DSTDone done) {
+                DSTBotClientPostLocalNotification(DSTArg(args, 0), DSTArg(args, 1));
+                done(NSNull.null, nil);
+            },
             @"boot.markStable": ^(NSArray *args, DSTDone done) {
                 [DSTBootGuard.shared markStable];
                 done(NSNull.null, nil);
