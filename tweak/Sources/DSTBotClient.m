@@ -271,23 +271,6 @@ static NSData *DSTNativeBlacklistedStubBody(NSString *path) {
 
     NSMutableURLRequest *rewritten = [original mutableCopy];
     [NSURLProtocol setProperty:@YES forKey:kDSTBotHandledProperty inRequest:rewritten];
-    if (rewritten.HTTPBody == nil && rewritten.HTTPBodyStream != nil) {
-        NSInputStream *stream = rewritten.HTTPBodyStream;
-        NSMutableData *bodyData = [NSMutableData data];
-        uint8_t buf[16384];
-        [stream open];
-        while (bodyData.length < 25 * 1024 * 1024) {
-            NSInteger n = [stream read:buf maxLength:sizeof(buf)];
-            if (n <= 0) break;
-            [bodyData appendBytes:buf length:(NSUInteger)n];
-        }
-        [stream close];
-        if (bodyData.length > 0) {
-            rewritten.HTTPBody = bodyData;
-            rewritten.HTTPBodyStream = nil;
-            [rewritten setValue:[NSString stringWithFormat:@"%lu", (unsigned long)bodyData.length] forHTTPHeaderField:@"Content-Length"];
-        }
-    }
     if (rawToken.length) {
         [rewritten setValue:[@"Bot " stringByAppendingString:rawToken] forHTTPHeaderField:@"Authorization"];
     }
