@@ -128,8 +128,9 @@ static BOOL DSTShouldInject(id owner, NSURL *url) {
     return %orig(contentTypes, YES);
 }
 
-- (instancetype)initWithDocumentTypes:(NSArray<NSString *> *)allowedUTIs inMode:(UIDocumentPickerMode)mode {
-    if (mode == UIDocumentPickerModeOpen) mode = UIDocumentPickerModeImport;
+- (instancetype)initWithDocumentTypes:(NSArray<NSString *> *)allowedUTIs inMode:(NSUInteger)mode {
+    // UIDocumentPickerModeOpen == 1, UIDocumentPickerModeImport == 0 (avoid deprecated enum constants under iOS 15 SDK -Werror).
+    if (mode == 1) mode = 0;
     return %orig(allowedUTIs, mode);
 }
 
