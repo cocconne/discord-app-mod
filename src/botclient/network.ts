@@ -628,10 +628,8 @@ export function installDiscordRestApiPatches() {
     const log = new Logger("BotRestAPI");
 
     const patchedMods = new WeakSet<object>();
-    const patchHttpModule = (http: any) => {
+    const patchHttpModule = (http: any, label: string) => {
         if (!http || typeof http !== "object" || patchedMods.has(http)) return;
-        patchedMods.add(http);
-
         const methods: Array<[string, string]> = [
             ["get", "GET"],
             ["post", "POST"],
@@ -639,9 +637,11 @@ export function installDiscordRestApiPatches() {
             ["put", "PUT"],
             ["del", "DELETE"],
         ];
+        const available = methods.filter(([fnName]) => typeof http[fnName] === "function");
+        if (available.length < 3) return;
+        patchedMods.add(http);
 
-        for (const [fnName, httpMethod] of methods) {
-            if (typeof http[fnName] !== "function") continue;
+        for (const [fnName, httpMethod] of available) {
             corePatcher.instead(fnName, http, function (this: any, args: any[], orig: (...a: any[]) => any) {
                 if (!isBotModeActive()) return orig.apply(this, args);
                 const reqArg = args[0];
@@ -670,6 +670,7 @@ export function installDiscordRestApiPatches() {
                 }
 
                 if (isAsyncCompositeRoute(httpMethod, route.apiPath)) {
+                    log.info(`Intercepted ${httpMethod} ${route.apiPath}`);
                     return resolveBotMockOrCompositeRoute(httpMethod, route, botToken, bodyText).then(mocked => {
                         if (!mocked) return orig.apply(this, args);
                         return {
@@ -685,11 +686,16 @@ export function installDiscordRestApiPatches() {
                 return orig.apply(this, args);
             });
         }
-        log.info("Patched Discord RestAPI (HTTP) module for Bot Mode");
+        log.info(`Patched Discord RestAPI (${label}: ${available.map(([n]) => n).join(",")}) for Bot Mode`);
     };
 
-    corePatcher.addCleanup(waitFor(byProps("get", "post", "patch", "put", "del", "getAPIBaseURL"), patchHttpModule));
-    corePatcher.addCleanup(waitFor(byProps("get", "post", "patch", "put", "del", "V6OrLaterBackoff"), patchHttpModule));
+    corePatcher.addCleanup(waitFor(byProps("getAPIBaseURL"), (mod: any) => {
+        if (mod?.HTTP) patchHttpModule(mod.HTTP, "getAPIBaseURL.HTTP");
+        patchHttpModule(mod, "getAPIBaseURL");
+    }));
+    corePatcher.addCleanup(waitFor(byProps("get", "post", "patch", "put", "del"), (mod: any) => {
+        patchHttpModule(mod, "RestAPI");
+    }));
 }
 
 function deliverMockXhrResponse(xhr: any, mocked: MockResponse) {
