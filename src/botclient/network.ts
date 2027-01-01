@@ -125,7 +125,9 @@ function writeProtoEarlyAndPersist(botId: string, slot: "1" | "2", value: string
 }
 
 function isAsyncCompositeRoute(method: string, apiPath: string): boolean {
-    if (method.toUpperCase() !== "GET") return false;
+    const upper = method.toUpperCase();
+    if (upper === "POST" && /^\/channels\/\d+\/post-data$/.test(apiPath)) return true;
+    if (upper !== "GET") return false;
     return (
         /^\/users\/[^/]+\/profile$/.test(apiPath) ||
         /^\/channels\/\d+\/threads\/search$/.test(apiPath) ||
@@ -322,6 +324,20 @@ async function resolveBotMockOrCompositeRoute(
             botToken,
         );
         return { status: 200, body: profile };
+    }
+
+    const postDataMatch = path.match(/^\/channels\/(\d+)\/post-data$/);
+    if (postDataMatch && upper === "POST") {
+        let ids: string[] = [];
+        if (requestBody) {
+            try {
+                const parsed = JSON.parse(requestBody);
+                if (Array.isArray(parsed?.thread_ids)) ids = parsed.thread_ids.map(String);
+            } catch { }
+        }
+        const { fetchForumPostData } = require("./api");
+        const threads = await fetchForumPostData(ids, botToken);
+        return { status: 200, body: { threads } };
     }
 
     const threadSearchMatch = path.match(/^\/channels\/(\d+)\/threads\/search$/);

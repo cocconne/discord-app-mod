@@ -246,6 +246,35 @@ export async function synthesizeUserProfile(
     };
 }
 
+/**
+ * Fetches starter messages & owners for Forum threads (`GET /channels/:tid/messages/:tid`),
+ * mirroring DiscordBotClient's `ForumPosts.ts` so Forum channels render full post cards on iOS.
+ */
+export async function fetchForumPostData(
+    threadIds: string[],
+    token: string,
+): Promise<Record<string, { first_message: any | null; owner: any | null }>> {
+    const unique = [...new Set(threadIds.filter(id => typeof id === "string" && /^[1-9]\d{16,19}$/.test(id)))].slice(0, 50);
+    const out: Record<string, { first_message: any | null; owner: any | null }> = {};
+    for (let offset = 0; offset < unique.length; offset += 4) {
+        await Promise.all(
+            unique.slice(offset, offset + 4).map(async threadId => {
+                try {
+                    const res = await botFetchJson<any>(`/channels/${threadId}/messages/${threadId}`, token);
+                    if (res.ok && res.data?.id === threadId) {
+                        out[threadId] = { first_message: res.data, owner: res.data.author ?? null };
+                    } else {
+                        out[threadId] = { first_message: null, owner: null };
+                    }
+                } catch {
+                    out[threadId] = { first_message: null, owner: null };
+                }
+            }),
+        );
+    }
+    return out;
+}
+
 /** Synthesizes `/channels/:id/threads/search` for Forum & Thread lists using bot-allowed endpoints. */
 export async function synthesizeThreadsSearch(
     channelId: string,
@@ -253,7 +282,7 @@ export async function synthesizeThreadsSearch(
     token: string,
 ): Promise<Record<string, unknown>> {
     const archived = searchParams.get("archived") === "true";
-    const limit = Math.min(Math.max(parseInt(searchParams.get("limit") || "25", 10) || 25, 1), 100);
+    const limit = Math.min(Math.max(parseInt(searchParams.get("limit") || "25", 10) || 25, 1), 50);
     let threads: any[] = [];
     let members: any[] = [];
     let hasMore = false;
@@ -277,15 +306,34 @@ export async function synthesizeThreadsSearch(
                 members = Array.isArray(activeRes.data.members) ? activeRes.data.members : [];
             }
         }
+        // Also include recent archived public threads if there are fewer than `limit` active threads
+        if (threads.length < limit) {
+            const archRes = await botFetchJson<any>(`/channels/${channelId}/threads/archived/public?limit=${limit - threads.length}`, token);
+            if (archRes.ok && archRes.data && Array.isArray(archRes.data.threads)) {
+                const seen = new Set(threads.map(t => t?.id));
+                for (const t of archRes.data.threads) {
+                    if (t?.id && !seen.has(t.id)) {
+                        threads.push(t);
+                        seen.add(t.id);
+                    }
+                }
+                if (Array.isArray(archRes.data.members)) members = members.concat(archRes.data.members);
+                hasMore = Boolean(archRes.data.has_more);
+            }
+        }
     }
+
+    const posts = await fetchForumPostData(threads.map(t => String(t?.id ?? "")), token);
+    const first_messages = Object.values(posts).flatMap(p => (p.first_message ? [p.first_message] : []));
+    const owners = Object.values(posts).flatMap(p => (p.owner ? [p.owner] : []));
 
     return {
         threads,
         members,
         has_more: hasMore,
         total_results: threads.length,
-        first_messages: [],
-        owners: [],
+        first_messages,
+        owners,
     };
 }
 
