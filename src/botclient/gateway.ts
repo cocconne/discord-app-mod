@@ -236,10 +236,19 @@ export function patchGatewaySocketPrototype(socketOrProto: any) {
     if (typeof proto._doFastConnectIdentify === "function") {
         corePatcher.instead("_doFastConnectIdentify", proto, function (this: any, args, orig) {
             if (isSocketInBotMode(this)) {
+                logger.info("Redirecting _doFastConnectIdentify -> _doIdentify for Bot Mode");
                 this.isFastConnect = false;
                 return this._doIdentify();
             }
             return orig.apply(this, args);
+        });
+    }
+
+    if (typeof proto._connect === "function") {
+        corePatcher.before("_connect", proto, function (this: any) {
+            if (isSocketInBotMode(this)) {
+                this.isFastConnect = false;
+            }
         });
     }
 
@@ -296,72 +305,83 @@ export function patchGatewaySocketPrototype(socketOrProto: any) {
         });
     });
 
-    // 3. send: inject `intents` & `shard` on Opcode 2, clean Opcode 1/4, drop user-only opcodes
-    if (typeof proto.send === "function") {
-        corePatcher.instead("send", proto, function (this: any, args, orig) {
-            if (!isSocketInBotMode(this)) {
+    // 3. Patch BOTH `_send` (used internally by `_doIdentify` & `_sendHeartbeat` before SESSION_ESTABLISHED)
+    //    and `send` (public method used by Flux stores for presence/voice/subscriptions).
+    const handleOutgoingFrame = function (this: any, args: any[], orig: (...a: any[]) => any) {
+        if (!isSocketInBotMode(this)) {
+            return orig.apply(this, args);
+        }
+        const [op, data, ...rest] = args;
+
+        if (DROPPED_BOT_OPCODES.has(op)) {
+            if (op === 14 && data && (this.token || getSavedBotAccount()?.token)) {
+                const tok = normalizeBotToken(String(this.token ?? getSavedBotAccount()?.token ?? ""));
+                if (tok) void handleSubscriptionThreadMembers(data, tok);
+            }
+            return;
+        }
+
+        // Opcode 1 (HEARTBEAT): ensure sequence number or null, never QoS object
+        if (op === 1) {
+            const cleanSeq = typeof data === "number" ? data : (typeof this.seq === "number" ? this.seq : null);
+            return orig.call(this, 1, cleanSeq, ...rest);
+        }
+
+        // Opcode 2 (IDENTIFY): strip "Bot " prefix, inject intents and shard (guard against double-patching if send -> _send)
+        if (op === 2 && data && typeof data === "object") {
+            if (typeof data.intents === "number" && Array.isArray(data.shard)) {
                 return orig.apply(this, args);
             }
-            const [op, data, ...rest] = args;
+            const ctx = socketContexts.get(this);
+            const rawToken = normalizeBotToken(String(data.token ?? this.token ?? getSavedBotAccount()?.token ?? ""));
+            const saved = getSavedBotAccount(extractIdFromToken(rawToken));
+            const intents = ctx?.intents ?? saved?.customIntents ?? saved?.intents ?? UNPRIVILEGED_GATEWAY_INTENTS;
+            const allShards = Math.max(1, ctx?.allShards ?? saved?.allShards ?? 1);
+            const shardId = Math.min(Math.max(0, ctx?.shardId ?? saved?.shardId ?? 0), allShards - 1);
 
-            if (DROPPED_BOT_OPCODES.has(op)) {
-                if (op === 14 && data && this.token) {
-                    void handleSubscriptionThreadMembers(data, normalizeBotToken(this.token));
+            const patchedIdentify = {
+                ...data,
+                token: rawToken,
+                intents,
+                shard: [shardId, allShards],
+            };
+            logger.info(`Gateway IDENTIFY as Bot (intents=${intents}, shard=${shardId}/${allShards})`);
+            return orig.call(this, 2, patchedIdentify, ...rest);
+        }
+
+        // Opcode 4 (VOICE_STATE_UPDATE): bots require video_stream_parameters = null and explicit previous-guild disconnect
+        if (op === 4 && data && typeof data === "object") {
+            const patchedVoice = { ...data };
+            if ("video_stream_parameters" in patchedVoice) patchedVoice.video_stream_parameters = null;
+            if ("videoStreamParameters" in patchedVoice) patchedVoice.videoStreamParameters = null;
+
+            const targetGuild = patchedVoice.guild_id ?? patchedVoice.guildId ?? null;
+            if (targetGuild) {
+                if (latestVoiceGuildId !== "0" && latestVoiceGuildId !== targetGuild) {
+                    orig.call(this, 4, {
+                        guild_id: latestVoiceGuildId,
+                        channel_id: null,
+                        self_mute: Boolean(patchedVoice.self_mute ?? patchedVoice.selfMute),
+                        self_deaf: Boolean(patchedVoice.self_deaf ?? patchedVoice.selfDeaf),
+                    });
                 }
-                return;
+                latestVoiceGuildId = String(targetGuild);
+            } else if (latestVoiceGuildId !== "0") {
+                if ("guild_id" in patchedVoice) patchedVoice.guild_id = latestVoiceGuildId;
+                else patchedVoice.guildId = latestVoiceGuildId;
+                latestVoiceGuildId = "0";
             }
+            return orig.call(this, 4, patchedVoice, ...rest);
+        }
 
-            // Opcode 1 (HEARTBEAT): ensure sequence number or null, never QoS object
-            if (op === 1) {
-                const cleanSeq = typeof data === "number" ? data : (typeof this.seq === "number" ? this.seq : null);
-                return orig.call(this, 1, cleanSeq, ...rest);
-            }
+        return orig.apply(this, args);
+    };
 
-            // Opcode 2 (IDENTIFY): strip "Bot " prefix, inject intents and shard
-            if (op === 2 && data && typeof data === "object") {
-                const ctx = socketContexts.get(this);
-                const saved = getSavedBotAccount(extractIdFromToken(data.token ?? this.token));
-                const intents = ctx?.intents ?? saved?.customIntents ?? saved?.intents ?? UNPRIVILEGED_GATEWAY_INTENTS;
-                const allShards = Math.max(1, ctx?.allShards ?? saved?.allShards ?? 1);
-                const shardId = Math.min(Math.max(0, ctx?.shardId ?? saved?.shardId ?? 0), allShards - 1);
-
-                const patchedIdentify = {
-                    ...data,
-                    token: normalizeBotToken(String(data.token ?? this.token ?? "")),
-                    intents,
-                    shard: [shardId, allShards],
-                };
-                logger.info(`Gateway IDENTIFY as Bot (intents=${intents}, shard=${shardId}/${allShards})`);
-                return orig.call(this, 2, patchedIdentify, ...rest);
-            }
-
-            // Opcode 4 (VOICE_STATE_UPDATE): bots require video_stream_parameters = null and explicit previous-guild disconnect
-            if (op === 4 && data && typeof data === "object") {
-                const patchedVoice = { ...data };
-                if ("video_stream_parameters" in patchedVoice) patchedVoice.video_stream_parameters = null;
-                if ("videoStreamParameters" in patchedVoice) patchedVoice.videoStreamParameters = null;
-
-                const targetGuild = patchedVoice.guild_id ?? patchedVoice.guildId ?? null;
-                if (targetGuild) {
-                    if (latestVoiceGuildId !== "0" && latestVoiceGuildId !== targetGuild) {
-                        orig.call(this, 4, {
-                            guild_id: latestVoiceGuildId,
-                            channel_id: null,
-                            self_mute: Boolean(patchedVoice.self_mute ?? patchedVoice.selfMute),
-                            self_deaf: Boolean(patchedVoice.self_deaf ?? patchedVoice.selfDeaf),
-                        });
-                    }
-                    latestVoiceGuildId = String(targetGuild);
-                } else if (latestVoiceGuildId !== "0") {
-                    if ("guild_id" in patchedVoice) patchedVoice.guild_id = latestVoiceGuildId;
-                    else patchedVoice.guildId = latestVoiceGuildId;
-                    latestVoiceGuildId = "0";
-                }
-                return orig.call(this, 4, patchedVoice, ...rest);
-            }
-
-            return orig.apply(this, args);
-        });
+    if (typeof proto._send === "function") {
+        corePatcher.instead("_send", proto, handleOutgoingFrame);
+    }
+    if (typeof proto.send === "function") {
+        corePatcher.instead("send", proto, handleOutgoingFrame);
     }
 
     // 4. _handleClose: auto-fallback on 4014 (Disallowed Privileged Intents) or convert 4013/4014 to 4004
@@ -371,6 +391,7 @@ export function patchGatewaySocketPrototype(socketOrProto: any) {
                 return orig.apply(this, args);
             }
             const [wasClean, code, reason] = args;
+            logger.warn(`Bot Gateway closed: code=${code} wasClean=${wasClean} reason=${String(reason ?? "")}`);
             if (code === 4014) {
                 const ctx = socketContexts.get(this);
                 if (!ctx?.downgradedPrivileged) {
@@ -404,6 +425,7 @@ export function patchGatewaySocketPrototype(socketOrProto: any) {
             const [data, eventName, ...rest] = args;
 
             if (eventName === "READY") {
+                logger.info(`Bot Gateway READY received (user=${data?.user?.username ?? "?"}, guilds=${Array.isArray(data?.guilds) ? data.guilds.length : 0})`);
                 suppressAutoLogoutUntil = Date.now() + 3000;
                 hydrateBotReadyPayload(data, this.token);
                 suppressAutoLogoutDepth++;
@@ -474,7 +496,10 @@ export function patchGatewaySocketPrototype(socketOrProto: any) {
         }
     }
 
-    logger.info("Patched GatewaySocket prototype for Bot Mode");
+    const protoSummary = Object.getOwnPropertyNames(proto)
+        .filter(k => /send|identify|heartbeat|dispatch|close|fast|connect/i.test(k))
+        .join(", ");
+    logger.info(`Patched GatewaySocket prototype for Bot Mode (methods: ${protoSummary})`);
 }
 
 function patchFluxDispatcherForBotMode() {

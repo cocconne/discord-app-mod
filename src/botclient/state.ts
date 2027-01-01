@@ -107,6 +107,7 @@ export async function initBotState(): Promise<void> {
         botStore.activeBotId = initialNative.activeBotId;
     }
     botRuntime.enabled = Boolean(botStore.enabled);
+    (globalThis as any).__DISTRA_BOT_ACTIVE__ = botRuntime.enabled;
     botRuntime.activeBotId = botStore.activeBotId ?? null;
     hydrateEarlySettingsProto();
     await syncNativeBotConfig();
@@ -139,6 +140,7 @@ export async function activateBotSession(account: SavedAccount): Promise<void> {
     botStore.activeBotId = saved.id;
 
     botRuntime.enabled = true;
+    (globalThis as any).__DISTRA_BOT_ACTIVE__ = true;
     botRuntime.activeBotId = saved.id;
     botRuntime.pendingBotToken = cleanToken;
 
@@ -150,6 +152,7 @@ export async function deactivateBotSession(): Promise<void> {
     botStore.enabled = false;
     botStore.activeBotId = null;
     botRuntime.enabled = false;
+    (globalThis as any).__DISTRA_BOT_ACTIVE__ = false;
     botRuntime.activeBotId = null;
     botRuntime.pendingBotToken = null;
     await syncNativeBotConfig();

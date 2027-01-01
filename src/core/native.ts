@@ -152,6 +152,12 @@ export function installNativeModuleAliases() {
     realProxy = proxy;
 
     const lookup = (key: string | symbol) => {
+        if (
+            (key === "NativeFastConnectModule" || key === "RTNFastConnectManager" || key === "DCDFastConnectManager") &&
+            (globalThis as any).__DISTRA_BOT_ACTIVE__ === true
+        ) {
+            return undefined;
+        }
         let value;
         try {
             value = proxy[key as any];

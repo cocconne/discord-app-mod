@@ -278,17 +278,20 @@ test("GatewaySocket patch injects intents & shard, nullifies QoS heartbeat, hydr
                     return { ver: 1, active: true };
                 }
                 _doFastConnectIdentify() {
-                    this.send(2, { token: this.token, capabilities: 16381 });
+                    this._send(2, { token: this.token, capabilities: 16381 });
                 }
                 _doIdentify() {
-                    this.send(2, { token: `Bot ${this.token}`, capabilities: 16381 });
+                    this._send(2, { token: `Bot ${this.token}`, capabilities: 16381 });
                 }
                 _sendHeartbeat() {
                     const qos = this._consumeQOSPayload();
-                    this.send(1, qos ?? this.seq);
+                    this._send(1, qos ?? this.seq);
+                }
+                _send(op, data) {
+                    sentFrames.push({ op, data });
                 }
                 send(op, data) {
-                    sentFrames.push({ op, data });
+                    this._send(op, data);
                 }
                 _handleDispatch(data, eventName) {
                     dispatched.push({ eventName, data });

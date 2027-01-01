@@ -9,6 +9,7 @@ import type { SavedAccount } from "./types";
 export const BOT_USER_AGENT = `DiscordBot (https://github.com/Distra-client/Distra-iOS, ${typeof DISTRA_VERSION !== "undefined" ? DISTRA_VERSION : "0.1.4"})`;
 
 const loaderBot = (globalThis as any).__DISTRA_LOADER__?.botClient;
+(globalThis as any).__DISTRA_BOT_ACTIVE__ = Boolean(loaderBot?.enabled);
 
 export const botRuntime = {
     enabled: Boolean(loaderBot?.enabled),
