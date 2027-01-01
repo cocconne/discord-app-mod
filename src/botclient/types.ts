@@ -27,6 +27,7 @@ export interface CachedDMChannel {
     id: string;
     type: 1;
     last_message_id: string | null;
+    recipient_ids: string[];
     recipients: Array<{
         id: string;
         username: string;
@@ -37,6 +38,12 @@ export interface CachedDMChannel {
         public_flags?: number;
     }>;
     updatedAt: number;
+}
+
+export interface BotReadStateEntry {
+    id: string;
+    last_message_id: string;
+    mention_count: number;
 }
 
 export interface BotSettingsProtoRecord {
@@ -65,6 +72,7 @@ export interface BotClientStoreData {
     accounts: Record<string, SavedAccount>;
     accountOrder: string[];
     dms: Record<string, Record<string, CachedDMChannel>>;
+    readStates: Record<string, Record<string, BotReadStateEntry>>;
     settingsProto: Record<string, BotSettingsProtoRecord>;
     preferences: BotClientPreferences;
 }

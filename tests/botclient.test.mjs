@@ -347,9 +347,10 @@ test("GatewaySocket patch injects intents & shard, nullifies QoS heartbeat, hydr
     liveSocket.send(14, { "900000000000000001": { typing: true } });
     assert.equal(sentFrames.length, countBefore, "Opcode 14 dropped");
 
-    // 4. Persist a DM first, then fire minimal Bot READY -> verify hydration & anti-logout protection
+    // 4. Persist a DM + Read State first, then fire minimal Bot READY -> verify hydration & anti-logout protection
     await botClient.openBotDirectMessage("1056491867375673424", { navigate: false });
     const FluxDispatcher = ctx.context.__r(18);
+    FluxDispatcher.dispatch({ type: "CHANNEL_ACK", channelId: "700000000000000001", messageId: "1234567890000000001" });
     FluxDispatcher.events.length = 0;
 
     liveSocket._handleDispatch({
@@ -362,8 +363,10 @@ test("GatewaySocket patch injects intents & shard, nullifies QoS heartbeat, hydr
     const readyPayload = dispatched.find(d => d.eventName === "READY").data;
     assert.equal(readyPayload.user.bot, false, "READY user.bot cleared so Hermes runs CONNECTION_OPEN startup");
     assert.ok(Array.isArray(readyPayload.relationships));
-    assert.ok(readyPayload.read_state && Array.isArray(readyPayload.read_state.entries));
+    assert.equal(readyPayload.read_state.entries.length, 1, "persisted read state hydrated into READY");
+    assert.equal(readyPayload.read_state.entries[0].id, "700000000000000001");
     assert.equal(readyPayload.private_channels.length, 1, "cached DM channel hydrated into READY");
+    assert.deepEqual([...readyPayload.private_channels[0].recipient_ids], ["1056491867375673424"], "DM recipient_ids hydrated");
     assert.equal(
         FluxDispatcher.events.some(e => e.type === "LOGOUT"),
         false,

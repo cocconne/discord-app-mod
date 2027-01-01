@@ -188,6 +188,30 @@ function resolveSyncBotMockRoute(
         }
     }
 
+    // 3b. Capture Read States (/channels/:id/messages/:mid/ack and /read-states/ack-bulk) so read channels persist across reloads!
+    const singleAckMatch = path.match(/^\/channels\/(\d+)\/messages\/(\d+)\/ack$/);
+    if (singleAckMatch && upper === "POST") {
+        try {
+            require("./state").saveBotReadState(botId, singleAckMatch[1], singleAckMatch[2]);
+        } catch { }
+        return { status: 200, body: { token: null } };
+    }
+    if (path === "/read-states/ack-bulk" && upper === "POST") {
+        if (requestBody) {
+            try {
+                const parsed = JSON.parse(requestBody);
+                const list = Array.isArray(parsed?.read_states) ? parsed.read_states : [];
+                const { saveBotReadState } = require("./state");
+                for (const item of list) {
+                    if (item?.channel_id && item?.message_id) {
+                        saveBotReadState(botId, String(item.channel_id), String(item.message_id));
+                    }
+                }
+            } catch { }
+        }
+        return { status: 204, body: "" };
+    }
+
     // 4. Static user-only endpoints that return 20001 for bots
     if (
         path === "/users/@me/relationships" ||

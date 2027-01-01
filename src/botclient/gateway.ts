@@ -22,12 +22,14 @@ import {
     clearPendingBotToken,
     deactivateBotSession,
     getActiveBotId,
+    getBotReadStates,
     getCachedDMChannels,
     getSavedBotAccount,
     getSettingsProto,
     isBotAuthorization,
     isBotModeActive,
     isUserInitiatedLogout,
+    saveBotReadState,
     saveCachedDMChannel,
     upsertSavedAccount,
 } from "./state";
@@ -155,7 +157,11 @@ function hydrateBotReadyPayload(data: any, token?: string) {
     data.subdivision_code ??= "CA";
     data.auth_session_id_hash ??= encodeBase64Ascii("Distra-iOS/BotClient");
     data.static_client_session_id ??= "00000000-0000-4000-8000-000000000000";
-    data.read_state ??= { version: 0, partial: false, entries: [] };
+    data.read_state = {
+        version: 1,
+        partial: false,
+        entries: getBotReadStates(botId),
+    };
     data.user_guild_settings ??= { version: 0, partial: false, entries: [] };
     data.notification_settings ??= { flags: 0 };
     data.regional_feature_config ??= { age_gated_features: 0, teen_by_default_settings: 0 };
@@ -559,15 +565,38 @@ export function patchGatewaySocketPrototype(socketOrProto: any) {
             }
 
             if (eventName === "MESSAGE_CREATE" && data && !data.guild_id && data.channel_id) {
+                const botId = extractIdFromToken(this.token) ?? getActiveBotId();
+                const isFromOtherUser = data.author?.id && String(data.author.id) !== botId;
+                if (isFromOtherUser) {
+                    const sender = data.author.global_name || data.author.username || "DM";
+                    const preview = typeof data.content === "string" && data.content.trim()
+                        ? data.content.trim().slice(0, 60)
+                        : "[Attachment / Embed]";
+                    showToast(`💬 ${sender}: ${preview}`);
+                }
+
                 const ChannelStore = findByStoreName("ChannelStore");
-                if (!ChannelStore?.getChannel?.(data.channel_id) && this.token) {
+                const existingChan = ChannelStore?.getChannel?.(data.channel_id);
+                if (!existingChan && this.token) {
                     const token = normalizeBotToken(this.token);
-                    const botId = extractIdFromToken(token) ?? getActiveBotId();
                     void botFetchJson<any>(`/channels/${data.channel_id}`, token)
                         .then(res => {
-                            if (res.ok && res.data?.id) {
-                                if (botId) saveCachedDMChannel(botId, res.data);
-                                orig.call(this, res.data, "CHANNEL_CREATE", ...rest);
+                            const chan = (res.ok && res.data?.id) ? res.data : (isFromOtherUser ? {
+                                id: data.channel_id,
+                                type: 1,
+                                last_message_id: data.id ?? null,
+                                recipients: [data.author],
+                                recipient_ids: [data.author.id],
+                            } : null);
+                            if (chan) {
+                                if (!Array.isArray(chan.recipients) || !chan.recipients.length) {
+                                    if (isFromOtherUser) chan.recipients = [data.author];
+                                }
+                                if (!Array.isArray(chan.recipient_ids) || !chan.recipient_ids.length) {
+                                    chan.recipient_ids = (chan.recipients ?? []).map((r: any) => r?.id).filter(Boolean);
+                                }
+                                if (botId) saveCachedDMChannel(botId, chan);
+                                orig.call(this, chan, "CHANNEL_CREATE", ...rest);
                             }
                         })
                         .finally(() => {
@@ -650,6 +679,22 @@ function patchFluxDispatcherForBotMode() {
             if (action.type === "CHANNEL_CREATE" && isBotModeActive() && action.channel?.type === 1) {
                 const botId = getActiveBotId();
                 if (botId) saveCachedDMChannel(botId, action.channel);
+            }
+
+            // Persist local Read States in Bot Mode so marked-as-read channels stay read after reload
+            if (isBotModeActive()) {
+                const botId = getActiveBotId();
+                if (botId) {
+                    if (action.type === "CHANNEL_ACK" && action.channelId && action.messageId) {
+                        saveBotReadState(botId, String(action.channelId), String(action.messageId));
+                    } else if (action.type === "BULK_ACK" && Array.isArray(action.channels)) {
+                        for (const ch of action.channels) {
+                            if (ch?.channelId && ch?.messageId) {
+                                saveBotReadState(botId, String(ch.channelId), String(ch.messageId));
+                            }
+                        }
+                    }
+                }
             }
 
             return orig.apply(dispatcher, args);

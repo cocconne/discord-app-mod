@@ -17,6 +17,7 @@ import { normalizeBotToken } from "./tokens";
 import type {
     BotClientPreferences,
     BotClientStoreData,
+    BotReadStateEntry,
     CachedDMChannel,
     SavedAccount,
 } from "./types";
@@ -40,6 +41,7 @@ const DEFAULT_STORE: BotClientStoreData = {
     accounts: {},
     accountOrder: [],
     dms: {},
+    readStates: {},
     settingsProto: {},
     preferences: { ...DEFAULT_PREFERENCES },
 };
@@ -100,6 +102,7 @@ export async function initBotState(): Promise<void> {
     botStore.accounts ??= {};
     botStore.accountOrder ??= [];
     botStore.dms ??= {};
+    botStore.readStates ??= {};
     botStore.settingsProto ??= {};
 
     if (initialNative?.enabled && initialNative.activeBotId) {
@@ -212,14 +215,39 @@ export function saveCachedDMChannel(botId: string, channel: any) {
             bot: Boolean(r.bot),
             public_flags: r.public_flags ?? r.publicFlags ?? 0,
         }));
+    const recipient_ids = recipients.map((r: any) => String(r.id));
     if (!botStore.dms[botId]) botStore.dms[botId] = {};
     botStore.dms[botId][channel.id] = {
         id: channel.id,
         type: 1,
         last_message_id: channel.last_message_id ?? channel.lastMessageId ?? null,
+        recipient_ids,
         recipients,
         updatedAt: Date.now(),
     };
+}
+
+export function saveBotReadState(botId: string, channelId: string, lastMessageId: string) {
+    if (!botId || !channelId || !lastMessageId) return;
+    if (!botStore.readStates[botId]) botStore.readStates[botId] = {};
+    const prev = botStore.readStates[botId][channelId];
+    // Only advance forward if both are valid numeric Snowflakes
+    if (prev?.last_message_id) {
+        try {
+            if (BigInt(lastMessageId) < BigInt(prev.last_message_id)) return;
+        } catch { }
+    }
+    botStore.readStates[botId][channelId] = {
+        id: String(channelId),
+        last_message_id: String(lastMessageId),
+        mention_count: 0,
+    };
+}
+
+export function getBotReadStates(botId: string): BotReadStateEntry[] {
+    const map = botStore.readStates?.[botId];
+    if (!map) return [];
+    return Object.values(map);
 }
 
 export function removeCachedDMChannel(botId: string, channelId: string) {
@@ -230,7 +258,14 @@ export function removeCachedDMChannel(botId: string, channelId: string) {
 export function getCachedDMChannels(botId: string): CachedDMChannel[] {
     const map = botStore.dms?.[botId];
     if (!map) return [];
-    return Object.values(map).sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+    return Object.values(map)
+        .map(dm => ({
+            ...dm,
+            recipient_ids: Array.isArray(dm.recipient_ids) && dm.recipient_ids.length
+                ? dm.recipient_ids
+                : (dm.recipients ?? []).map(r => r.id).filter(Boolean),
+        }))
+        .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
 }
 
 export function getSettingsProto(botId: string, type: "1" | "2"): string {
