@@ -237,14 +237,11 @@ static NSData *DSTNativeBlacklistedStubBody(NSString *path) {
     // Native blacklisted endpoint -> intercept and return stub 200 OK.
     if (DSTNativeBlacklistedStubBody(request.URL.path) != nil) return YES;
 
-    // If JS already rewrote Authorization ("Bot ...") AND User-Agent ("DiscordBot ...")
-    // (or if the request uses an HTTPBodyStream upload that JS already prepared), let
-    // NSURLSession execute it directly with zero proxy overhead.
-    NSString *currentUA = [request valueForHTTPHeaderField:@"User-Agent"] ?: @"";
+    // If JS already rewrote Authorization to "Bot ...", let NSURLSession execute the
+    // request directly without routing through NSURLProtocol (iOS NSURLSession strips
+    // POST HTTPBody when handed to a custom NSURLProtocol, causing HTTP 400 code 50109).
     BOOL authReady = [[auth lowercaseString] hasPrefix:@"bot "];
-    BOOL uaReady = [currentUA hasPrefix:@"DiscordBot "];
-    if (authReady && uaReady) return NO;
-    if (request.HTTPBodyStream != nil && authReady) return NO;
+    if (authReady) return NO;
 
     return YES;
 }
