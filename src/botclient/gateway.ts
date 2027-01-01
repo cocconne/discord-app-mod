@@ -117,7 +117,11 @@ function hydrateBotReadyPayload(data: any, token?: string) {
     data.user.desktop = true;
     data.user.nsfw_allowed = true;
     data.user.email ??= `${botId}@bot.distra.local`;
-    data.user.phone ??= null;
+    data.user.phone ??= "33550336";
+    data.user.bio ??= "";
+    data.user.pronouns ??= "";
+    data.user.has_bounced_email ??= false;
+    data.user.authenticator_types ??= [2, 3];
     data.user.purchased_flags ??= 3;
     data.user.age_verification_status ??= 3;
     if (botStore.preferences.spoofNitroForBot) {
@@ -139,19 +143,32 @@ function hydrateBotReadyPayload(data: any, token?: string) {
     data.notes ??= {};
     data.experiments ??= [];
     data.guild_experiments ??= [];
+    data.apex_experiments ??= { assignments: {} };
     data.tutorial ??= null;
     data.pending_payments ??= [];
     data.analytics_token ??= null;
     data.explicit_content_scan_version ??= 4;
     data.friend_suggestion_count ??= 0;
     data.api_code_version ??= 1;
+    data.ad_personalization_toggles_disabled ??= true;
     data.country_code ??= "US";
+    data.subdivision_code ??= "CA";
     data.auth_session_id_hash ??= encodeBase64Ascii("Distra-iOS/BotClient");
+    data.static_client_session_id ??= "00000000-0000-4000-8000-000000000000";
     data.read_state ??= { version: 0, partial: false, entries: [] };
     data.user_guild_settings ??= { version: 0, partial: false, entries: [] };
     data.notification_settings ??= { flags: 0 };
+    data.regional_feature_config ??= { age_gated_features: 0, teen_by_default_settings: 0 };
     data.consents ??= { personalization: { consented: false } };
     data.auth ??= { authenticator_types: [2, 3] };
+    data.user_settings ??= {
+        restricted_guilds: [],
+        friend_source_flags: { all: true },
+        guild_positions: [],
+        guild_folders: [],
+        status: "online",
+        theme: "dark",
+    };
     data.user_settings_proto ??= getSettingsProto(botId, "1");
 
     // Restore persisted DM channels and merge recipients into data.users

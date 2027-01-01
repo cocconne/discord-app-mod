@@ -12,9 +12,12 @@ import { Logger } from "@/lib/logger";
 import { addMessageSheetRows } from "@/lib/messageSheet";
 import { corePatcher } from "@/lib/patcher";
 import { addProfileMenuItems } from "@/lib/profileMenu";
+import { byProps, fromPredicate, waitFor } from "@/metro";
+import { openPage } from "@/ui/settings";
 import { showToast } from "@/ui/toasts";
 
 import { botFetchJson, fetchApplicationEmojis, openBotDirectMessage } from "./api";
+import { logoutBotSession, switchToSavedAccount } from "./auth";
 import { openEmbedSheet } from "./EmbedSheet";
 import { botStore, getActiveBotId, getSavedBotAccount, isBotModeActive, subscribeBotState } from "./state";
 
@@ -31,7 +34,70 @@ function getOptionValue<T = unknown>(args: any[], name: string, fallback?: T): T
     return (found?.value as T | undefined) ?? fallback;
 }
 
+function installBotSettingsCrashShield() {
+    // 1. Patch WebAuthn / Passkey credential store (returns undefined array for bots in Settings)
+    corePatcher.addCleanup(waitFor(byProps("hasFetchedCredentials", "getCredentials"), store => {
+        corePatcher.instead("hasFetchedCredentials", store, (args, orig) => isBotModeActive() ? true : orig.apply(store, args));
+        corePatcher.instead("getCredentials", store, (args, orig) => isBotModeActive() ? [] : orig.apply(store, args));
+        logger.info("Patched WebAuthn credentials store for Bot Mode");
+    }));
+
+    // 2. Guard Discord's native SETTING_RENDERER_CONFIG row predicates & trailing hooks in Bot Mode
+    //    so a user-only Settings row reading a missing field can never crash the entire Settings screen.
+    const guardedConfigs = new WeakSet<object>();
+    const wrapConfigRows = (config: Record<string, any>) => {
+        if (!config || typeof config !== "object") return;
+        for (const [key, row] of Object.entries(config)) {
+            if (!row || typeof row !== "object" || key.startsWith("DISTRA") || guardedConfigs.has(row)) continue;
+            guardedConfigs.add(row);
+            for (const hookName of ["usePredicate", "predicate"] as const) {
+                if (typeof row[hookName] === "function") {
+                    const orig = row[hookName];
+                    row[hookName] = function (this: any, ...args: any[]) {
+                        if (!isBotModeActive()) return orig.apply(this, args);
+                        try {
+                            return orig.apply(this, args);
+                        } catch (e) {
+                            logger.debug(`Guarded Settings row "${key}".${hookName} in Bot Mode`, e);
+                            return false;
+                        }
+                    };
+                }
+            }
+            for (const hookName of ["useTrailing", "useSubtitle", "useTitle"] as const) {
+                if (typeof row[hookName] === "function") {
+                    const orig = row[hookName];
+                    row[hookName] = function (this: any, ...args: any[]) {
+                        if (!isBotModeActive()) return orig.apply(this, args);
+                        try {
+                            return orig.apply(this, args);
+                        } catch (e) {
+                            logger.debug(`Guarded Settings row "${key}".${hookName} in Bot Mode`, e);
+                            return undefined;
+                        }
+                    };
+                }
+            }
+        }
+    };
+
+    const rendererConfigFilter = fromPredicate(m => {
+        const cfg = m.SETTING_RENDERER_CONFIG;
+        return cfg != null && typeof cfg === "object" && Object.keys(cfg).length > 0;
+    }, "distra.botSettingsGuard");
+
+    corePatcher.addCleanup(waitFor(rendererConfigFilter, mod => {
+        wrapConfigRows(mod.SETTING_RENDERER_CONFIG);
+        corePatcher.addCleanup(subscribeBotState(() => {
+            try { wrapConfigRows(mod.SETTING_RENDERER_CONFIG); } catch { }
+        }));
+        logger.info("Installed Bot Mode Settings crash shield");
+    }));
+}
+
 export function installBotFeatures() {
+    installBotSettingsCrashShield();
+
     // Re-evaluate Chat Bar button visibility whenever Bot Mode toggles
     corePatcher.addCleanup(subscribeBotState(() => updateChatBar()));
 
@@ -222,6 +288,50 @@ export function installBotFeatures() {
             sendLocalMessage(channelId, {
                 content: `**Application Emojis (${list.length}):**\n${formatted}`,
             });
+        },
+    }));
+
+    corePatcher.addCleanup(registerCommand({
+        name: "botsettings",
+        description: "Open Distra Bot Client settings & Account Switcher directly",
+        sectionName: "Bot Client",
+        sectionOrder: 500,
+        shouldHide: hideWhenNotBot,
+        async execute() {
+            const { default: BotClientPage } = await import("@/ui/pages/BotClient");
+            openPage("Bot Client", BotClientPage);
+        },
+    }));
+
+    corePatcher.addCleanup(registerCommand({
+        name: "switchuser",
+        description: "Switch back to your saved personal User account",
+        sectionName: "Bot Client",
+        sectionOrder: 500,
+        shouldHide: hideWhenNotBot,
+        async execute(_args, ctx) {
+            const userAcc = Object.values(botStore.accounts ?? {}).find(a => a?.kind === "user");
+            if (!userAcc) {
+                sendLocalMessage(ctx.channel.id, {
+                    content: "ℹ️ No saved personal User account found. Use `/botlogout` to return to the Discord Login screen.",
+                });
+                return;
+            }
+            const res = await switchToSavedAccount(userAcc.id);
+            if (!res.ok) {
+                sendLocalMessage(ctx.channel.id, { content: `❌ Switch failed: ${res.error}` });
+            }
+        },
+    }));
+
+    corePatcher.addCleanup(registerCommand({
+        name: "botlogout",
+        description: "Log out of the active Bot session back to Discord Login",
+        sectionName: "Bot Client",
+        sectionOrder: 500,
+        shouldHide: hideWhenNotBot,
+        async execute() {
+            await logoutBotSession();
         },
     }));
 

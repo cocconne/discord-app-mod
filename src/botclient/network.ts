@@ -263,7 +263,7 @@ async function resolveBotMockOrCompositeRoute(
         return { status: 200, body: { country_code: "US" } };
     }
     if (path === "/users/@me/mfa/webauthn/credentials") {
-        return { status: 200, body: { credentials: [] } };
+        return { status: 200, body: [] };
     }
     if (path === "/users/@me/saved-messages") {
         return { status: 200, body: { results: [] } };
