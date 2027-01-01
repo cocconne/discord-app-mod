@@ -118,6 +118,23 @@ static BOOL DSTShouldInject(id owner, NSURL *url) {
 
 %end
 
+// Sideloaded apps on iOS 18 lack iCloud/FileProvider open-in-place entitlements, so
+// UIDocumentPickerViewController in open-in-place mode (`asCopy:NO` / `UIDocumentPickerModeOpen`)
+// silently ignores taps on "Open". Forcing copy/import mode lets iOS stage the picked file
+// directly into the app's sandbox without needing extra entitlements.
+%hook UIDocumentPickerViewController
+
+- (instancetype)initForOpeningContentTypes:(NSArray *)contentTypes asCopy:(BOOL)asCopy {
+    return %orig(contentTypes, YES);
+}
+
+- (instancetype)initWithDocumentTypes:(NSArray<NSString *> *)allowedUTIs inMode:(UIDocumentPickerMode)mode {
+    if (mode == UIDocumentPickerModeOpen) mode = UIDocumentPickerModeImport;
+    return %orig(allowedUTIs, mode);
+}
+
+%end
+
 // App groups. Discord asks for "group.com.hammerandchisel.discord", the group in its own signature.
 // Sideloading re-signs the app, and signers usually give the group a new name (a team ID added, or the
 // new bundle ID) or drop it. Screen sharing needs the real thing: the app and its BroadcastUpload

@@ -43,7 +43,7 @@ try {
 }
 
 /** Longest Discord's UI is held for initialization before giving up on it. */
-const INIT_TIMEOUT_MS = 10_000;
+const INIT_TIMEOUT_MS = 20_000;
 
 /** Logs a startup milestone (also forwarded to the tweak's on-device log). */
 function trace(message: string) {
