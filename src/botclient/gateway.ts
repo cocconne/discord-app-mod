@@ -32,11 +32,13 @@ import {
     upsertSavedAccount,
 } from "./state";
 import { encodeBase64Ascii, extractIdFromToken, normalizeBotToken } from "./tokens";
-import { UNPRIVILEGED_GATEWAY_INTENTS } from "./types";
+import { MINIMAL_SAFE_INTENTS, UNPRIVILEGED_GATEWAY_INTENTS } from "./types";
 
 const logger = new Logger("BotGateway");
 
 const patchedSocketProtos = new WeakSet<object>();
+const patchedSendOwners = new WeakSet<object>();
+const patchedWebSockets = new WeakSet<object>();
 
 /** Opcodes unsupported by Discord Gateway for Bot accounts. */
 const DROPPED_BOT_OPCODES = new Set<number>([
@@ -60,6 +62,7 @@ interface ActiveIdentifyContext {
     shardId: number;
     allShards: number;
     downgradedPrivileged: boolean;
+    downgradedMinimal: boolean;
 }
 
 const socketContexts = new WeakMap<object, ActiveIdentifyContext>();
@@ -216,98 +219,8 @@ async function handleSubscriptionThreadMembers(payload: any, token: string) {
     });
 }
 
-export function patchGatewaySocketPrototype(socketOrProto: any) {
-    if (!socketOrProto) return;
-    const proto = typeof socketOrProto._doIdentify === "function" && !Object.prototype.hasOwnProperty.call(socketOrProto, "token")
-        ? socketOrProto
-        : Object.getPrototypeOf(socketOrProto);
-    if (!proto || typeof proto._doIdentify !== "function" || patchedSocketProtos.has(proto)) return;
-    patchedSocketProtos.add(proto);
-
-    // 1. QoS Heartbeat: Discord closes bot sockets with 4002 if QoS heartbeat payload is non-null
-    if (typeof proto._consumeQOSPayload === "function") {
-        corePatcher.instead("_consumeQOSPayload", proto, function (this: any, args, orig) {
-            if (isSocketInBotMode(this)) return null;
-            return orig.apply(this, args);
-        });
-    }
-
-    // 1b. Native FastConnect sends User IDENTIFY without `intents`; redirect Bot sessions to JS `_doIdentify`
-    if (typeof proto._doFastConnectIdentify === "function") {
-        corePatcher.instead("_doFastConnectIdentify", proto, function (this: any, args, orig) {
-            if (isSocketInBotMode(this)) {
-                logger.info("Redirecting _doFastConnectIdentify -> _doIdentify for Bot Mode");
-                this.isFastConnect = false;
-                return this._doIdentify();
-            }
-            return orig.apply(this, args);
-        });
-    }
-
-    if (typeof proto._connect === "function") {
-        corePatcher.before("_connect", proto, function (this: any) {
-            if (isSocketInBotMode(this)) {
-                this.isFastConnect = false;
-            }
-        });
-    }
-
-    // 2. _doIdentify: validate bot metadata (intents + shards) before sending Opcode 2
-    corePatcher.instead("_doIdentify", proto, function (this: any, args, orig) {
-        if (!isSocketInBotMode(this)) {
-            return orig.apply(this, args);
-        }
-
-        const rawToken = normalizeBotToken(String(this.token ?? getSavedBotAccount()?.token ?? ""));
-        this.token = rawToken;
-        latestVoiceGuildId = "0";
-
-        const botId = extractIdFromToken(rawToken);
-        const saved = getSavedBotAccount(botId);
-        const existingCtx = socketContexts.get(this);
-
-        // If downgraded after 4014 or already pre-validated during login, run synchronously!
-        if (existingCtx?.downgradedPrivileged) {
-            return orig.apply(this, args);
-        }
-        if (saved && typeof saved.intents === "number" && saved.intents > 0) {
-            socketContexts.set(this, {
-                intents: saved.customIntents ?? saved.intents,
-                shardId: Math.min(saved.shardId ?? 0, Math.max(0, (saved.allShards ?? 1) - 1)),
-                allShards: Math.max(1, saved.allShards ?? 1),
-                downgradedPrivileged: false,
-            });
-            // Refresh metadata in background so future reconnects stay accurate
-            void validateAndFetchBotMetadata(rawToken).then(meta => {
-                if (meta.ok && saved) {
-                    saved.intents = meta.intents;
-                    saved.allShards = meta.allShards;
-                    saved.applicationFlags = meta.applicationFlags;
-                }
-            });
-            return orig.apply(this, args);
-        }
-
-        // First-time cold connect without cached intents: fetch metadata first, then call orig
-        void validateAndFetchBotMetadata(rawToken).then(meta => {
-            if (!meta.ok) {
-                showToast(`Bot Login Failed: ${meta.error}`);
-                this._handleClose?.(true, 4004, meta.error ?? "Invalid bot token");
-                return;
-            }
-            socketContexts.set(this, {
-                intents: meta.intents,
-                shardId: 0,
-                allShards: meta.allShards,
-                downgradedPrivileged: false,
-            });
-            orig.apply(this, args);
-        });
-    });
-
-    // 3. Patch BOTH `_send` (used internally by `_doIdentify` & `_sendHeartbeat` before SESSION_ESTABLISHED)
-    //    and `send` (public method used by Flux stores for presence/voice/subscriptions).
-    const handleOutgoingFrame = function (this: any, args: any[], orig: (...a: any[]) => any) {
+function buildHandleOutgoingFrame() {
+    return function handleOutgoingFrame(this: any, args: any[], orig: (...a: any[]) => any) {
         if (!isSocketInBotMode(this)) {
             return orig.apply(this, args);
         }
@@ -327,7 +240,7 @@ export function patchGatewaySocketPrototype(socketOrProto: any) {
             return orig.call(this, 1, cleanSeq, ...rest);
         }
 
-        // Opcode 2 (IDENTIFY): strip "Bot " prefix, inject intents and shard (guard against double-patching if send -> _send)
+        // Opcode 2 (IDENTIFY): strip "Bot " prefix, inject intents and shard (guard against double-patching)
         if (op === 2 && data && typeof data === "object") {
             if (typeof data.intents === "number" && Array.isArray(data.shard)) {
                 return orig.apply(this, args);
@@ -376,13 +289,174 @@ export function patchGatewaySocketPrototype(socketOrProto: any) {
 
         return orig.apply(this, args);
     };
+}
 
-    if (typeof proto._send === "function") {
-        corePatcher.instead("_send", proto, handleOutgoingFrame);
+const sharedHandleOutgoingFrame = buildHandleOutgoingFrame();
+
+/**
+ * Patches `send` / `_send` / `sendPayload` wherever Discord defines them:
+ * on the live socket instance (arrow class fields in TS/Hermes), on its prototype,
+ * OR on any superclass prototype (e.g. GatewaySocket extends BaseSocket).
+ */
+function ensureSocketSendPatched(socket: any) {
+    if (!socket || typeof socket !== "object") return;
+    const sendNames = ["_send", "send", "sendPayload", "packAndSend"];
+    const patchedNames: string[] = [];
+
+    let cur: any = socket;
+    let depth = 0;
+    while (cur && cur !== Object.prototype && depth < 6) {
+        if (!patchedSendOwners.has(cur)) {
+            let anyFound = false;
+            for (const name of sendNames) {
+                if (Object.prototype.hasOwnProperty.call(cur, name) && typeof cur[name] === "function") {
+                    corePatcher.instead(name, cur, sharedHandleOutgoingFrame);
+                    patchedNames.push(`${depth === 0 ? "inst" : `proto${depth}`}.${name}`);
+                    anyFound = true;
+                }
+            }
+            if (anyFound) patchedSendOwners.add(cur);
+        }
+        cur = Object.getPrototypeOf(cur);
+        depth++;
     }
-    if (typeof proto.send === "function") {
-        corePatcher.instead("send", proto, handleOutgoingFrame);
+
+    // Fallback: if the socket uses a JSON WebSocket directly without calling send/_send
+    const ws = socket.webSocket;
+    if (ws && typeof ws === "object" && typeof ws.send === "function" && !patchedWebSockets.has(ws)) {
+        patchedWebSockets.add(ws);
+        corePatcher.instead("send", ws, function (this: any, args: any[], orig: (...a: any[]) => any) {
+            if (isSocketInBotMode(socket) && typeof args[0] === "string" && args[0].includes('"op":')) {
+                try {
+                    const parsed = JSON.parse(args[0]);
+                    if (parsed?.op === 2 && parsed.d && typeof parsed.d.intents !== "number") {
+                        const ctx = socketContexts.get(socket);
+                        const rawToken = normalizeBotToken(String(parsed.d.token ?? socket.token ?? getSavedBotAccount()?.token ?? ""));
+                        const saved = getSavedBotAccount(extractIdFromToken(rawToken));
+                        const intents = ctx?.intents ?? saved?.customIntents ?? saved?.intents ?? UNPRIVILEGED_GATEWAY_INTENTS;
+                        const allShards = Math.max(1, ctx?.allShards ?? saved?.allShards ?? 1);
+                        const shardId = Math.min(Math.max(0, ctx?.shardId ?? saved?.shardId ?? 0), allShards - 1);
+                        parsed.d.token = rawToken;
+                        parsed.d.intents = intents;
+                        parsed.d.shard = [shardId, allShards];
+                        logger.info(`Gateway WS JSON IDENTIFY as Bot (intents=${intents}, shard=${shardId}/${allShards})`);
+                        return orig.call(this, JSON.stringify(parsed));
+                    }
+                    if (DROPPED_BOT_OPCODES.has(parsed?.op)) return;
+                } catch { }
+            }
+            return orig.apply(this, args);
+        });
     }
+
+    if (patchedNames.length) {
+        logger.info(`Patched GatewaySocket send hooks: ${patchedNames.join(", ")}`);
+    } else if (!patchedSendOwners.has(socket)) {
+        patchedSendOwners.add(socket);
+        const ownKeys = Object.keys(socket).join(", ");
+        const superProto = Object.getPrototypeOf(Object.getPrototypeOf(socket) ?? {});
+        const superKeys = superProto && superProto !== Object.prototype ? Object.getOwnPropertyNames(superProto).join(", ") : "(none)";
+        logger.warn(`No send hook matched on GatewaySocket! own=[${ownKeys}] super=[${superKeys}]`);
+    }
+}
+
+export function patchGatewaySocketPrototype(socketOrProto: any) {
+    if (!socketOrProto) return;
+    ensureSocketSendPatched(socketOrProto);
+    const proto = typeof socketOrProto._doIdentify === "function" && !Object.prototype.hasOwnProperty.call(socketOrProto, "token")
+        ? socketOrProto
+        : Object.getPrototypeOf(socketOrProto);
+    if (!proto || typeof proto._doIdentify !== "function" || patchedSocketProtos.has(proto)) return;
+    patchedSocketProtos.add(proto);
+
+    // 1. QoS Heartbeat: Discord closes bot sockets with 4002 if QoS heartbeat payload is non-null
+    if (typeof proto._consumeQOSPayload === "function") {
+        corePatcher.instead("_consumeQOSPayload", proto, function (this: any, args, orig) {
+            if (isSocketInBotMode(this)) return null;
+            return orig.apply(this, args);
+        });
+    }
+
+    // 1b. Native FastConnect sends User IDENTIFY without `intents`; redirect Bot sessions to JS `_doIdentify`
+    if (typeof proto._doFastConnectIdentify === "function") {
+        corePatcher.instead("_doFastConnectIdentify", proto, function (this: any, args, orig) {
+            if (isSocketInBotMode(this)) {
+                logger.info("Redirecting _doFastConnectIdentify -> _doIdentify for Bot Mode");
+                this.isFastConnect = false;
+                return this._doIdentify();
+            }
+            return orig.apply(this, args);
+        });
+    }
+
+    if (typeof proto._connect === "function") {
+        corePatcher.before("_connect", proto, function (this: any) {
+            if (isSocketInBotMode(this)) {
+                this.isFastConnect = false;
+            }
+        });
+    }
+
+    // 2. _doIdentify: validate bot metadata (intents + shards) before sending Opcode 2
+    corePatcher.instead("_doIdentify", proto, function (this: any, args, orig) {
+        if (!isSocketInBotMode(this)) {
+            return orig.apply(this, args);
+        }
+
+        ensureSocketSendPatched(this);
+
+        const rawToken = normalizeBotToken(String(this.token ?? getSavedBotAccount()?.token ?? ""));
+        this.token = rawToken;
+        latestVoiceGuildId = "0";
+
+        const botId = extractIdFromToken(rawToken);
+        const saved = getSavedBotAccount(botId);
+        const existingCtx = socketContexts.get(this);
+
+        // If downgraded after 4013/4014 or already pre-validated during login, run synchronously!
+        if (existingCtx?.downgradedPrivileged || existingCtx?.downgradedMinimal) {
+            return orig.apply(this, args);
+        }
+        if (saved && typeof saved.intents === "number" && saved.intents > 0) {
+            socketContexts.set(this, {
+                intents: saved.customIntents ?? saved.intents,
+                shardId: Math.min(saved.shardId ?? 0, Math.max(0, (saved.allShards ?? 1) - 1)),
+                allShards: Math.max(1, saved.allShards ?? 1),
+                downgradedPrivileged: false,
+                downgradedMinimal: false,
+            });
+            // Refresh metadata in background so future reconnects stay accurate
+            void validateAndFetchBotMetadata(rawToken).then(meta => {
+                if (meta.ok && saved) {
+                    saved.intents = meta.intents;
+                    saved.allShards = meta.allShards;
+                    saved.applicationFlags = meta.applicationFlags;
+                }
+            });
+            return orig.apply(this, args);
+        }
+
+        // First-time cold connect without cached intents: fetch metadata first, then call orig
+        void validateAndFetchBotMetadata(rawToken).then(meta => {
+            if (!meta.ok) {
+                showToast(`Bot Login Failed: ${meta.error}`);
+                this._handleClose?.(true, 4004, meta.error ?? "Invalid bot token");
+                return;
+            }
+            socketContexts.set(this, {
+                intents: meta.intents,
+                shardId: 0,
+                allShards: meta.allShards,
+                downgradedPrivileged: false,
+                downgradedMinimal: false,
+            });
+            ensureSocketSendPatched(this);
+            orig.apply(this, args);
+        });
+    });
+
+    // 3. Patch send / _send on prototype chain (instance properties are patched by ensureSocketSendPatched)
+    ensureSocketSendPatched(proto);
 
     // 4. _handleClose: auto-fallback on 4014 (Disallowed Privileged Intents) or convert 4013/4014 to 4004
     if (typeof proto._handleClose === "function") {
@@ -400,15 +474,27 @@ export function patchGatewaySocketPrototype(socketOrProto: any) {
                         shardId: ctx?.shardId ?? 0,
                         allShards: ctx?.allShards ?? 1,
                         downgradedPrivileged: true,
+                        downgradedMinimal: false,
                     });
                     showToast("Privileged Intents off in Developer Portal — reconnecting with basic intents");
-                    // Close code 4000 triggers Discord's clean reconnect instead of terminal logout
                     return orig.call(this, wasClean, 4000, reason);
                 }
                 showToast("Bot Login Failed: Disallowed Gateway Intents (4014)");
                 return orig.call(this, wasClean, 4004, reason);
             }
             if (code === 4013) {
+                const ctx = socketContexts.get(this);
+                if (!ctx?.downgradedMinimal) {
+                    socketContexts.set(this, {
+                        intents: MINIMAL_SAFE_INTENTS,
+                        shardId: ctx?.shardId ?? 0,
+                        allShards: ctx?.allShards ?? 1,
+                        downgradedPrivileged: true,
+                        downgradedMinimal: true,
+                    });
+                    logger.warn(`4013 Invalid intents; retrying with minimal safe intents (${MINIMAL_SAFE_INTENTS})`);
+                    return orig.call(this, wasClean, 4000, reason);
+                }
                 showToast("Bot Login Failed: Invalid Gateway Intents (4013)");
                 return orig.call(this, wasClean, 4004, reason);
             }

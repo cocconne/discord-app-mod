@@ -128,9 +128,35 @@ export const PRIVILEGED_INTENTS =
     GatewayIntentBits.GuildPresences |
     GatewayIntentBits.MessageContent;
 
-export const ALL_GATEWAY_INTENTS: number = Object.values(GatewayIntentBits).reduce((acc, bit) => acc | bit, 0);
+// Discord Mobile connects to Gateway v9; bits 0..16 (131071) are universally valid on both v9 and v10.
+export const ALL_GATEWAY_INTENTS: number =
+    GatewayIntentBits.Guilds |
+    GatewayIntentBits.GuildMembers |
+    GatewayIntentBits.GuildModeration |
+    GatewayIntentBits.GuildExpressions |
+    GatewayIntentBits.GuildIntegrations |
+    GatewayIntentBits.GuildWebhooks |
+    GatewayIntentBits.GuildInvites |
+    GatewayIntentBits.GuildVoiceStates |
+    GatewayIntentBits.GuildPresences |
+    GatewayIntentBits.GuildMessages |
+    GatewayIntentBits.GuildMessageReactions |
+    GatewayIntentBits.GuildMessageTyping |
+    GatewayIntentBits.DirectMessages |
+    GatewayIntentBits.DirectMessageReactions |
+    GatewayIntentBits.DirectMessageTyping |
+    GatewayIntentBits.MessageContent |
+    GatewayIntentBits.GuildScheduledEvents;
 
 export const UNPRIVILEGED_GATEWAY_INTENTS: number = ALL_GATEWAY_INTENTS & ~PRIVILEGED_INTENTS;
+
+export const MINIMAL_SAFE_INTENTS: number =
+    GatewayIntentBits.Guilds |
+    GatewayIntentBits.GuildVoiceStates |
+    GatewayIntentBits.GuildMessages |
+    GatewayIntentBits.GuildMessageReactions |
+    GatewayIntentBits.DirectMessages |
+    GatewayIntentBits.DirectMessageReactions;
 
 export const ApplicationFlags = {
     GatewayPresence: 1 << 12,
