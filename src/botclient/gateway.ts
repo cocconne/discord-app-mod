@@ -82,6 +82,22 @@ function isSocketInBotMode(socket: any): boolean {
     return isBotModeActive();
 }
 
+function resolveChannelLastMessageId(channelId: string, explicitId?: unknown): string {
+    if (explicitId != null && /^\d+$/.test(String(explicitId))) return String(explicitId);
+    try {
+        const ReadStateStore = findByStoreName("ReadStateStore");
+        const fromRead = ReadStateStore?.lastMessageId?.(channelId) ?? ReadStateStore?.ackMessageId?.(channelId);
+        if (fromRead != null && /^\d+$/.test(String(fromRead))) return String(fromRead);
+    } catch { }
+    try {
+        const ChannelStore = findByStoreName("ChannelStore");
+        const ch = ChannelStore?.getChannel?.(channelId);
+        const fromChan = ch?.lastMessageId ?? ch?.last_message_id;
+        if (fromChan != null && /^\d+$/.test(String(fromChan))) return String(fromChan);
+    } catch { }
+    // Fallback: current timestamp Snowflake (always >= every existing message in the channel)
+    return String((BigInt(Date.now()) - BigInt("1420070400000")) << BigInt(22));
+}
 function hydrateBotReadyPayload(data: any, token?: string) {
     if (!data || typeof data !== "object" || !data.user) return data;
 
@@ -159,10 +175,17 @@ function hydrateBotReadyPayload(data: any, token?: string) {
     data.subdivision_code ??= "CA";
     data.auth_session_id_hash ??= encodeBase64Ascii("Distra-iOS/BotClient");
     data.static_client_session_id ??= "00000000-0000-4000-8000-000000000000";
+    const savedReadEntries = getBotReadStates(botId).map(entry => ({
+        id: entry.id,
+        last_message_id: entry.last_message_id,
+        mention_count: 0,
+        last_pin_timestamp: "2020-01-01T00:00:00+00:00",
+        flags: 0,
+    }));
     data.read_state = {
-        version: 1,
+        version: savedReadEntries.length > 0 ? 1 : 0,
         partial: false,
-        entries: getBotReadStates(botId),
+        entries: savedReadEntries,
     };
     data.user_guild_settings ??= { version: 0, partial: false, entries: [] };
     data.notification_settings ??= { flags: 0 };
@@ -714,12 +737,14 @@ function patchFluxDispatcherForBotMode() {
             if (isBotModeActive()) {
                 const botId = getActiveBotId();
                 if (botId) {
-                    if (action.type === "CHANNEL_ACK" && action.channelId && action.messageId) {
-                        saveBotReadState(botId, String(action.channelId), String(action.messageId));
+                    if ((action.type === "CHANNEL_ACK" || action.type === "MESSAGE_ACK") && action.channelId) {
+                        const cid = String(action.channelId);
+                        saveBotReadState(botId, cid, resolveChannelLastMessageId(cid, action.messageId));
                     } else if (action.type === "BULK_ACK" && Array.isArray(action.channels)) {
                         for (const ch of action.channels) {
-                            if (ch?.channelId && ch?.messageId) {
-                                saveBotReadState(botId, String(ch.channelId), String(ch.messageId));
+                            const cid = ch?.channelId ?? ch?.channel_id;
+                            if (cid) {
+                                saveBotReadState(botId, String(cid), resolveChannelLastMessageId(String(cid), ch.messageId ?? ch.message_id));
                             }
                         }
                     }
