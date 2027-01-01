@@ -608,7 +608,33 @@ export function patchGatewaySocketPrototype(socketOrProto: any) {
 
             if (eventName === "GUILD_CREATE") {
                 normalizeBotGuildCreate(data);
-                return orig.call(this, data, eventName, ...rest);
+                const result = orig.call(this, data, eventName, ...rest);
+                // Replay persisted read states for this guild's channels right after GUILD_CREATE
+                // so ReadStateStore marks previously read channels as read on mobile.
+                const botId = extractIdFromToken(this.token) ?? getActiveBotId();
+                if (botId && Array.isArray(data?.channels) && data.channels.length) {
+                    const savedMap = botStore.readStates?.[botId];
+                    if (savedMap) {
+                        const ackChannels = data.channels
+                            .filter((ch: any) => ch?.id && savedMap[String(ch.id)]?.last_message_id)
+                            .map((ch: any) => ({
+                                channelId: String(ch.id),
+                                messageId: savedMap[String(ch.id)].last_message_id,
+                                readStateType: 0,
+                            }));
+                        if (ackChannels.length) {
+                            setTimeout(() => {
+                                try {
+                                    findByProps("_interceptors", "dispatch")?.dispatch?.({
+                                        type: "BULK_ACK",
+                                        channels: ackChannels,
+                                    });
+                                } catch { }
+                            }, 250);
+                        }
+                    }
+                }
+                return result;
             }
 
             if (eventName === "MESSAGE_CREATE" && data && !data.guild_id && data.channel_id) {

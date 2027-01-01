@@ -12,7 +12,7 @@ import { openEmbedSheet } from "./EmbedSheet";
 import { installBotFeatures } from "./features";
 import { installBotGatewayPatches } from "./gateway";
 import { installLoginScreenOverlay } from "./loginOverlay";
-import { installEarlyBotNetworkHooks } from "./network";
+import { installDiscordRestApiPatches, installEarlyBotNetworkHooks } from "./network";
 import {
     botStore,
     deactivateBotSession,
@@ -32,6 +32,7 @@ export { installEarlyBotNetworkHooks };
 
 export async function initBotClientCore() {
     await initBotState();
+    installDiscordRestApiPatches();
     installBotGatewayPatches();
 }
 

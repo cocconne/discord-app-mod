@@ -575,6 +575,123 @@ export function installEarlyBotNetworkHooks() {
     }
 }
 
+function parseRestApiUrl(rawUrl: string, queryObj?: Record<string, unknown>): ParsedDiscordRoute | null {
+    if (!rawUrl || typeof rawUrl !== "string") return null;
+    const direct = parseDiscordApiUrl(rawUrl);
+    if (direct) {
+        if (queryObj && typeof queryObj === "object") {
+            return {
+                ...direct,
+                searchParams: mergeQuery(direct.searchParams, queryObj),
+            };
+        }
+        return direct;
+    }
+    if (!rawUrl.startsWith("/")) return null;
+    const qIdx = rawUrl.indexOf("?");
+    const pathname = qIdx >= 0 ? rawUrl.slice(0, qIdx) : rawUrl;
+    const queryStr = qIdx >= 0 ? rawUrl.slice(qIdx + 1) : "";
+    const apiPath = pathname.replace(/^\/api(?:\/v\d+)?/i, "") || "/";
+    try {
+        const baseParams = parseQueryString(queryStr);
+        return {
+            apiPath: decodeURIComponent(apiPath),
+            searchParams: queryObj && typeof queryObj === "object" ? mergeQuery(baseParams, queryObj) : baseParams,
+            fullUrl: rawUrl,
+        };
+    } catch {
+        return null;
+    }
+}
+
+function mergeQuery(base: ParsedQuery, extra: Record<string, unknown>): ParsedQuery {
+    return {
+        get(key: string): string | null {
+            if (Object.prototype.hasOwnProperty.call(extra, key) && extra[key] != null) {
+                return String(extra[key]);
+            }
+            return base.get(key);
+        },
+    };
+}
+
+/**
+ * Patches Discord's Metro `RestAPI` (`HTTP.get/post/patch/put/del`) module directly.
+ * On Discord 359.1 iOS, `RestAPI` calls native NSURLSession networking directly, bypassing
+ * `globalThis.XMLHttpRequest` and `fetch`. Intercepting `RestAPI` guarantees Forum channels
+ * (`/threads/search`, `/post-data`), profiles, settings-proto, and `/ack` read states all work.
+ */
+export function installDiscordRestApiPatches() {
+    const { corePatcher } = require("@/lib/patcher");
+    const { byProps, waitFor } = require("@/metro");
+    const { Logger } = require("@/lib/logger");
+    const log = new Logger("BotRestAPI");
+
+    const patchedMods = new WeakSet<object>();
+    const patchHttpModule = (http: any) => {
+        if (!http || typeof http !== "object" || patchedMods.has(http)) return;
+        patchedMods.add(http);
+
+        const methods: Array<[string, string]> = [
+            ["get", "GET"],
+            ["post", "POST"],
+            ["patch", "PATCH"],
+            ["put", "PUT"],
+            ["del", "DELETE"],
+        ];
+
+        for (const [fnName, httpMethod] of methods) {
+            if (typeof http[fnName] !== "function") continue;
+            corePatcher.instead(fnName, http, function (this: any, args: any[], orig: (...a: any[]) => any) {
+                if (!isBotModeActive()) return orig.apply(this, args);
+                const reqArg = args[0];
+                const rawUrl = typeof reqArg === "string" ? reqArg : reqArg?.url;
+                const queryObj = typeof reqArg === "object" && reqArg ? reqArg.query : undefined;
+                const route = parseRestApiUrl(rawUrl, queryObj);
+                if (!route || isUserCredentialAuthRoute(route.apiPath)) {
+                    return orig.apply(this, args);
+                }
+
+                const botToken = getActiveBotToken();
+                if (!botToken) return orig.apply(this, args);
+
+                const bodyVal = typeof reqArg === "object" && reqArg ? reqArg.body : undefined;
+                const bodyText = bodyVal == null ? null : (typeof bodyVal === "string" ? bodyVal : JSON.stringify(bodyVal));
+
+                const syncMock = resolveSyncBotMockRoute(httpMethod, route, botToken, bodyText);
+                if (syncMock) {
+                    return Promise.resolve({
+                        ok: syncMock.status >= 200 && syncMock.status < 300,
+                        status: syncMock.status,
+                        body: syncMock.body,
+                        text: typeof syncMock.body === "string" ? syncMock.body : JSON.stringify(syncMock.body),
+                        headers: { "content-type": "application/json" },
+                    });
+                }
+
+                if (isAsyncCompositeRoute(httpMethod, route.apiPath)) {
+                    return resolveBotMockOrCompositeRoute(httpMethod, route, botToken, bodyText).then(mocked => {
+                        if (!mocked) return orig.apply(this, args);
+                        return {
+                            ok: mocked.status >= 200 && mocked.status < 300,
+                            status: mocked.status,
+                            body: mocked.body,
+                            text: typeof mocked.body === "string" ? mocked.body : JSON.stringify(mocked.body),
+                            headers: { "content-type": "application/json" },
+                        };
+                    });
+                }
+
+                return orig.apply(this, args);
+            });
+        }
+        log.info("Patched Discord RestAPI (HTTP) module for Bot Mode");
+    };
+
+    corePatcher.addCleanup(waitFor(byProps("get", "post", "patch", "put", "del", "getAPIBaseURL"), patchHttpModule));
+    corePatcher.addCleanup(waitFor(byProps("get", "post", "patch", "put", "del", "V6OrLaterBackoff"), patchHttpModule));
+}
+
 function deliverMockXhrResponse(xhr: any, mocked: MockResponse) {
     const text = mocked.status === 204
         ? ""
