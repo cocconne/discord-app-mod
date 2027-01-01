@@ -279,14 +279,17 @@ static NSData *DSTNativeBlacklistedStubBody(NSString *path) {
         NSMutableData *bodyData = [NSMutableData data];
         uint8_t buf[16384];
         [stream open];
-        while (stream.hasBytesAvailable && bodyData.length < 25 * 1024 * 1024) {
+        while (bodyData.length < 25 * 1024 * 1024) {
             NSInteger n = [stream read:buf maxLength:sizeof(buf)];
             if (n <= 0) break;
             [bodyData appendBytes:buf length:(NSUInteger)n];
         }
         [stream close];
-        rewritten.HTTPBody = bodyData;
-        rewritten.HTTPBodyStream = nil;
+        if (bodyData.length > 0) {
+            rewritten.HTTPBody = bodyData;
+            rewritten.HTTPBodyStream = nil;
+            [rewritten setValue:[NSString stringWithFormat:@"%lu", (unsigned long)bodyData.length] forHTTPHeaderField:@"Content-Length"];
+        }
     }
     if (rawToken.length) {
         [rewritten setValue:[@"Bot " stringByAppendingString:rawToken] forHTTPHeaderField:@"Authorization"];
