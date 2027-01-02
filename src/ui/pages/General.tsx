@@ -56,7 +56,7 @@ export default function General() {
         try {
             const result = await checkForOtaUpdate({ manual: true });
             if (result.state === "staged") {
-                reloadWithConfirm(`Distra ${result.version} was verified and staged. Reload now to apply it.`);
+                reloadWithConfirm(`Discoc ${result.version} was verified and staged. Reload now to apply it.`);
             } else if (result.state === "up-to-date") {
                 showToast(`Up to date (${result.version})`, findAssetId("CheckmarkLargeIcon"));
             } else if (result.state === "unavailable") {
@@ -72,7 +72,7 @@ export default function General() {
     async function handleRevertOta() {
         const ok = await confirm({
             title: "Revert to embedded bundle?",
-            message: "Deletes downloaded OTA JS updates and reloads with the bundle embedded in Distra.dylib.",
+            message: "Deletes downloaded OTA JS updates and reloads with the bundle embedded in Discoc.",
             confirmText: "Revert & reload",
             destructive: true,
         });
@@ -100,7 +100,7 @@ export default function General() {
                 )}
 
                 <TableRowGroup title="Info">
-                    <InfoRow label="Distra" value={bundleTag} icon="ic_badge_staff" />
+                    <InfoRow label="Discoc" value={bundleTag} icon="ic_badge_staff" />
                     <InfoRow label="Loader" value={`${loader.name} ${loader.version}`} icon="SettingsIcon" />
                     <InfoRow label="Discord" value={`${loader.discord.version} (${loader.discord.build})`} icon="CircleInformationIcon" />
                     <InfoRow label="Install type" value={installTypeLabel()} icon="MobilePhoneIcon" />
@@ -149,7 +149,7 @@ export default function General() {
                         {(otaStatus.active || otaStatus.pending || loader.bundle.source === "ota") && (
                             <TableRow
                                 label="Revert to embedded bundle"
-                                subLabel="Clear downloaded OTA updates and use the bundle inside Distra.dylib."
+                                subLabel="Clear downloaded OTA updates and use the embedded bundle."
                                 icon={<Icon name="TrashIcon" />}
                                 onPress={handleRevertOta}
                             />

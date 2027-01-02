@@ -159,9 +159,9 @@ function resolveSyncBotMockRoute(
             body: {
                 user_sessions: [
                     {
-                        id_hash: encodeBase64Ascii("Distra-iOS/BotClient"),
+                        id_hash: encodeBase64Ascii("Discoc-iOS/BotClient"),
                         approx_last_used_time: new Date().toISOString(),
-                        client_info: { os: "iOS", platform: "Distra BotClient", location: "Distra iOS" },
+                        client_info: { os: "iOS", platform: "Discoc BotClient", location: "Discoc iOS" },
                     },
                 ],
             },

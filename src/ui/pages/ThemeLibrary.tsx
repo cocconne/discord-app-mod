@@ -71,12 +71,12 @@ export default function ThemeLibrary() {
         <ScrollView contentContainerStyle={{ paddingBottom: 38 }} keyboardShouldPersistTaps="handled">
             <Stack style={{ paddingVertical: 24, paddingHorizontal: 12 }} spacing={24}>
                 <TextInput placeholder="Search themes" size="md" isClearable defaultValue={query} onChange={(value: string) => setQuery(value)} />
-                {official.length ? <TableRowGroup title="Made for Distra">{official.map(row)}</TableRowGroup> : null}
+                {official.length ? <TableRowGroup title="Made for Discoc">{official.map(row)}</TableRowGroup> : null}
                 {community.length ? <TableRowGroup title="Community">{community.map(row)}</TableRowGroup> : null}
                 <Text variant="text-sm/medium" color="text-muted">
                     Tap a theme to apply it, tap it again to go back to Discord's colours, and hold it for details.
                     Community themes are included under their authors' licences (MIT and BSD); many were made for older
-                    Discord versions, so Distra maps their colours onto the current design.
+                    Discord versions, so Discoc maps their colours onto the current design.
                 </Text>
             </Stack>
         </ScrollView>

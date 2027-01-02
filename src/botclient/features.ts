@@ -293,7 +293,7 @@ export function installBotFeatures() {
 
     corePatcher.addCleanup(registerCommand({
         name: "botsettings",
-        description: "Open Distra Bot Client settings & Account Switcher directly",
+        description: "Open Discoc Bot Client settings & Account Switcher directly",
         sectionName: "Bot Client",
         sectionOrder: 500,
         shouldHide: hideWhenNotBot,

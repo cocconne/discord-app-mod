@@ -10,7 +10,7 @@
 #define DISTRA_INSTALL_PREFIX ""
 #endif
 
-#define DSTLoaderName @"DistraTweak"
+#define DSTLoaderName @"DiscocTweak"
 #define DSTLoaderVersion @DISTRA_TWEAK_VERSION
 
 /** URL scheme of scripts the tweak evaluates; anything else is Discord's. */

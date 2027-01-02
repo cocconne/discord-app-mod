@@ -151,7 +151,7 @@ function EmbedSheet({ channelId, messageId, initialMessage }: EmbedSheetProps) {
         JSON.stringify(
             initialMessage
                 ? { content: initialMessage.content ?? "", embeds: initialMessage.embeds ?? [] }
-                : { content: "", embeds: [{ title: "Hello from Distra BotClient", description: "Sent from iOS!", color: 5793266 }] },
+                : { content: "", embeds: [{ title: "Hello from Discoc BotClient", description: "Sent from iOS!", color: 5793266 }] },
             null,
             2,
         ),

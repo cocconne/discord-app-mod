@@ -90,8 +90,8 @@ function rowToConfig(row: SettingsRow) {
 
 const routeConfig = (route: string) => ({
     type: "route",
-    title: () => "Distra",
-    useTitle: () => "Distra",
+    title: () => "Discoc",
+    useTitle: () => "Discoc",
     screen: { route, getComponent: () => CustomPage },
 });
 
@@ -176,7 +176,7 @@ function patchCreateList(listModule: any) {
             if (!rows.length || sections.some(section => section.label === name)) continue;
             const section = { label: name, title: name, settings: rows.map(row => row.key) };
             sections.splice(index++, 0, section);
-            if (name === "Distra") keepPluginRowsApart(sections, section);
+            if (name === "Discoc" || name === "Distra") keepPluginRowsApart(sections, section);
         }
 
         if (!reported) {

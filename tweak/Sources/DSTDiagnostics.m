@@ -93,7 +93,7 @@ static const NSUInteger kMaxBufferedLines = 2000;
 - (NSString *)summary {
     NSDictionary *info = NSBundle.mainBundle.infoDictionary;
     NSMutableArray *rows = [NSMutableArray array];
-    [rows addObject:[NSString stringWithFormat:@"Distra tweak %@ (%@)", DSTLoaderVersion, DSTIsJailbroken() ? @"jailbreak" : @"injected"]];
+    [rows addObject:[NSString stringWithFormat:@"Discoc tweak %@ (%@)", DSTLoaderVersion, DSTIsJailbroken() ? @"jailbreak" : @"injected"]];
     [rows addObject:[NSString stringWithFormat:@"Discord %@ (%@) %@", info[@"CFBundleShortVersionString"], info[@"CFBundleVersion"], NSBundle.mainBundle.bundleIdentifier]];
     [rows addObject:[NSString stringWithFormat:@"iOS %@", UIDevice.currentDevice.systemVersion]];
     [rows addObject:self.hookName
@@ -140,13 +140,13 @@ static const NSUInteger kMaxBufferedLines = 2000;
     NSString *text;
     BOOL problem = YES;
     if (!self.hookName) {
-        text = @"Distra loaded, but Discord's JS bundle was never intercepted.";
+        text = @"Discoc loaded, but Discord's JS bundle was never intercepted.";
     } else if (!self.jsStatus) {
-        text = @"Distra was injected, but its JS hasn't started.";
+        text = @"Discoc was injected, but its JS hasn't started.";
     } else if ([self.jsStatus[@"failedSteps"] count] > 0) {
-        text = [NSString stringWithFormat:@"Distra started with %lu error(s).", (unsigned long)[self.jsStatus[@"failedSteps"] count]];
+        text = [NSString stringWithFormat:@"Discoc started with %lu error(s).", (unsigned long)[self.jsStatus[@"failedSteps"] count]];
     } else {
-        text = [NSString stringWithFormat:@"Distra %@ is running.", self.jsStatus[@"version"] ?: DSTLoaderVersion];
+        text = [NSString stringWithFormat:@"Discoc %@ is running.", self.jsStatus[@"version"] ?: DSTLoaderVersion];
         problem = NO;
     }
     // Problems always show; the "running" banner is opt-in.
@@ -222,7 +222,7 @@ static const NSUInteger kMaxBufferedLines = 2000;
     if (!top) return;
 
     UIViewController *viewer = [UIViewController new];
-    viewer.title = @"Distra Logs";
+    viewer.title = @"Discoc Logs";
     viewer.view.backgroundColor = UIColor.systemBackgroundColor;
 
     UISegmentedControl *picker = [[UISegmentedControl alloc] initWithItems:@[@"This launch", @"Previous launch"]];

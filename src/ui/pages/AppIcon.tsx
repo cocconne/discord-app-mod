@@ -48,7 +48,7 @@ export default function AppIcon() {
                 </TableRowGroup>
 
                 <Text variant="text-sm/medium" color="text-muted">
-                    iOS can only switch to icons that are built into the app. Distra IPA builds include extra icons.
+                    iOS can only switch to icons that are built into the app. Discoc IPA builds include extra icons.
                 </Text>
             </Stack>
         </ScrollView>

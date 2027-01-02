@@ -20,7 +20,7 @@ on:
         required: false
         default: ""
       app_name:
-        description: "Custom Home Screen app name (defaults to 'Distra' when bundle_id is set)"
+        description: "Custom Home Screen app name (defaults to 'Discoc' when bundle_id is set)"
         required: false
         default: ""
 
@@ -104,17 +104,17 @@ jobs:
           BUNDLE_ID: ${{ inputs.bundle_id }}
           APP_NAME: ${{ inputs.app_name }}
         run: |
-          args=(--ipa Discord.ipa --deb artifacts/tweak/packages/*_iphoneos-arm.deb --output out/Distra.ipa --cyan "$(which cyan)")
+          args=(--ipa Discord.ipa --deb artifacts/tweak/packages/*_iphoneos-arm.deb --output out/Discoc.ipa --cyan "$(which cyan)")
           if [ -d rosiecord/Packs ]; then
             for pack in rosiecord/Packs/*/; do args+=(--icon-pack "$pack"); done
           fi
-          if [ -n "$BUNDLE_ID" ]; then args+=(--bundle-id "$BUNDLE_ID" --name "${APP_NAME:-Distra}"); elif [ -n "$APP_NAME" ]; then args+=(--name "$APP_NAME"); fi
+          if [ -n "$BUNDLE_ID" ]; then args+=(--bundle-id "$BUNDLE_ID" --name "${APP_NAME:-Discoc}"); elif [ -n "$APP_NAME" ]; then args+=(--name "$APP_NAME"); fi
           python3 scripts/build-ipa.py "${args[@]}"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: distra-ipa
-          path: out/Distra.ipa
+          name: discoc-ipa
+          path: out/Discoc.ipa
 
   release:
     name: Release

@@ -112,7 +112,7 @@ export function BotLoginModal({ visible, onClose }: { visible: boolean; onClose:
 
                     <ScrollView keyboardShouldPersistTaps="handled">
                         <RNText style={{ color: "#b5bac1", fontSize: 13, marginBottom: 10, lineHeight: 18 }}>
-                            Paste a Discord Bot Token from Discord Developer Portal. Distra automatically handles Bot REST headers, Gateway Intents, Sharding, and user-only API compatibility.
+                            Paste a Discord Bot Token from Discord Developer Portal. Discoc automatically handles Bot REST headers, Gateway Intents, Sharding, and user-only API compatibility.
                         </RNText>
 
                         <View style={{ flexDirection: "row", gap: 8, marginBottom: 10 }}>

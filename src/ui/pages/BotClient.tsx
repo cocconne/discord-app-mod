@@ -329,7 +329,7 @@ export default function BotClientPage() {
                                 onLongPress={async () => {
                                     if (await confirm({
                                         title: `Remove ${acc.username}?`,
-                                        message: "Removes this saved token from Distra's Account Switcher.",
+                                        message: "Removes this saved token from Discoc's Account Switcher.",
                                         confirmText: "Remove",
                                         destructive: true,
                                     })) {

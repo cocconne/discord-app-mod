@@ -112,7 +112,7 @@ export default function Developer() {
                     />
                     <TableSwitchRow
                         label="Startup banner"
-                        subLabel="Also show the banner when Distra started without problems. Problems always show one."
+                        subLabel="Also show the banner when Discoc started without problems. Problems always show one."
                         icon={<Icon name="CircleInformationIcon" />}
                         value={loaderConfig.showSuccessBanner ?? false}
                         onValueChange={(value: boolean) => void (loaderConfig.showSuccessBanner = value)}

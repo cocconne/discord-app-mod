@@ -154,7 +154,7 @@ export default function Themes() {
                 <TableRowGroup title="Add themes">
                     <TableRow
                         label="Theme Library"
-                        subLabel="Themes that come with Distra"
+                        subLabel="Themes that come with Discoc"
                         icon={<Icon name="GridSquareIcon" />}
                         arrow
                         onPress={() => import("./ThemeLibrary").then(({ default: Library }) => openPage("Theme Library", Library, navigation))}
@@ -190,7 +190,7 @@ export default function Themes() {
                 </TableRowGroup>
 
                 <Text variant="text-sm/medium" color="text-muted">
-                    Distra reads Vendetta, Bunny and Enmity theme files. Hold a theme for more options. Themes only change
+                    Discoc reads Vendetta, Bunny and Enmity theme files. Hold a theme for more options. Themes only change
                     how Discord looks on this device; your Discord appearance setting is left as it is.
                 </Text>
             </Stack>

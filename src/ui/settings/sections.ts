@@ -6,10 +6,10 @@ import { useProxy } from "@/core/storage";
 import { registerSection } from ".";
 
 export function registerDistraSection() {
-    registerSection("Distra", [
+    registerSection("Discoc", [
         {
             key: "DISTRA",
-            title: () => "Distra",
+            title: () => "Discoc",
             icon: "ic_badge_staff",
             render: () => import("@/ui/pages/General"),
             useTrailing: () => isSafeMode() ? "Safe mode" : DISTRA_VERSION,

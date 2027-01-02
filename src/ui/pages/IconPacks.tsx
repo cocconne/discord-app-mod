@@ -25,7 +25,7 @@ async function select(id: string | null) {
 
 /** "Unknown method fs.download": the installed tweak predates in-app downloads. */
 const describeError = (error: unknown) => /Unknown method/.test(errorToString(error))
-    ? "Update the Distra tweak (0.1.1 or newer) to download packs"
+    ? "Update the Discoc tweak (0.1.1 or newer) to download packs"
     : errorToString(error);
 
 // Kept outside the page so a download carries on (and is shown) if you leave and come back.

@@ -40,11 +40,11 @@ test("injects the Distra section into settings", async () => {
     assert.ok(config.ACCOUNT, "Discord's own rows are preserved");
     assert.ok(config.DISTRA && config.DISTRA_PLUGINS, "Distra rows are added");
     assert.ok(config.DISTRA_CUSTOM_PAGE && config.VendettaCustomPage, "page routes are added");
-    assert.equal(config.DISTRA.useTitle(), "Distra");
+    assert.equal(config.DISTRA.useTitle(), "Discoc");
 
     const sections = [{ label: "User Settings", settings: ["ACCOUNT"] }, { label: "App Settings", settings: ["APPEARANCE"] }];
     metro.findByProps("createList").createList({ sections });
-    assert.equal(sections[1].label, "Distra", "inserted right after the ACCOUNT section");
+    assert.equal(sections[1].label, "Discoc", "inserted right after the ACCOUNT section");
     assert.ok(sections[1].settings.includes("DISTRA_PLUGINS"));
 
     // Lists other than the root settings screen are untouched.
