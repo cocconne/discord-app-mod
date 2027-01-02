@@ -256,21 +256,42 @@ export async function fetchForumPostData(
 ): Promise<Record<string, { first_message: any | null; owner: any | null }>> {
     const unique = [...new Set(threadIds.filter(id => typeof id === "string" && /^[1-9]\d{16,19}$/.test(id)))].slice(0, 50);
     const out: Record<string, { first_message: any | null; owner: any | null }> = {};
+    let nonNullCount = 0;
+    let firstError = "";
     for (let offset = 0; offset < unique.length; offset += 4) {
         await Promise.all(
             unique.slice(offset, offset + 4).map(async threadId => {
                 try {
+                    let msg: any = null;
                     const res = await botFetchJson<any>(`/channels/${threadId}/messages/${threadId}`, token);
-                    if (res.ok && res.data?.id === threadId) {
-                        out[threadId] = { first_message: res.data, owner: res.data.author ?? null };
+                    if (res.ok && res.data?.id) {
+                        msg = res.data;
+                    } else if (res.status === 404) {
+                        // Starter message deleted or different ID: fallback to earliest message in thread
+                        const listRes = await botFetchJson<any[]>(`/channels/${threadId}/messages?limit=1&after=0`, token);
+                        if (listRes.ok && Array.isArray(listRes.data) && listRes.data[0]?.id) {
+                            msg = listRes.data[0];
+                        } else if (!firstError) {
+                            firstError = `404+list=${listRes.status}`;
+                        }
+                    } else if (!firstError) {
+                        firstError = `HTTP ${res.status}: ${String(res.rawText ?? "").slice(0, 120)}`;
+                    }
+                    if (msg) {
+                        nonNullCount++;
+                        out[threadId] = { first_message: msg, owner: null };
                     } else {
                         out[threadId] = { first_message: null, owner: null };
                     }
-                } catch {
+                } catch (e: any) {
+                    if (!firstError) firstError = String(e?.message ?? e);
                     out[threadId] = { first_message: null, owner: null };
                 }
             }),
         );
+    }
+    if (unique.length > 0) {
+        logger.info(`fetchForumPostData: ${nonNullCount}/${unique.length} loaded${firstError ? ` (firstErr=${firstError})` : ""}`);
     }
     return out;
 }

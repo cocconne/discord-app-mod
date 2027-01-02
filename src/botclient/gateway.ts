@@ -580,14 +580,21 @@ export function patchGatewaySocketPrototype(socketOrProto: any) {
     }
 
     // 4b. Prevent user-only Flux store dispatch errors from triggering an infinite Gateway reconnect loop in Bot Mode,
-    // and log any reconnect/timeout/close triggers for diagnostics.
+    // and log only the first few unique errors (with details) so we don't spam Discoc Logs.
     if (typeof proto.resetSocketOnDispatchError === "function") {
+        const seenDispatchErrors = new Set<string>();
         corePatcher.instead("resetSocketOnDispatchError", proto, function (this: any, args, orig) {
             if (isSocketInBotMode(this)) {
-                const err = args[0];
-                const msg = err?.message ?? String(err ?? "unknown");
-                const stack = typeof err?.stack === "string" ? `\n${err.stack.slice(0, 600)}` : "";
-                logger.warn(`Suppressed resetSocketOnDispatchError in Bot Mode: ${msg}${stack}`);
+                const raw = args[0];
+                const errObj = raw?.error ?? raw;
+                const action = raw?.action ?? raw?.event ?? args[1] ?? "";
+                const msg = errObj?.message ?? (typeof raw === "object" && raw ? `keys=[${Object.keys(raw).join(",")}]` : String(raw ?? "unknown"));
+                const key = `${String(action)}:${String(msg)}`;
+                if (!seenDispatchErrors.has(key) && seenDispatchErrors.size < 8) {
+                    seenDispatchErrors.add(key);
+                    const stack = typeof errObj?.stack === "string" ? `\n${errObj.stack.slice(0, 500)}` : "";
+                    logger.warn(`Suppressed resetSocketOnDispatchError in Bot Mode (action=${String(action)}): ${msg}${stack}`);
+                }
                 return;
             }
             return orig.apply(this, args);
