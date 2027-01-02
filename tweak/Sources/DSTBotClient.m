@@ -189,6 +189,7 @@ static NSData *DSTNativeBlacklistedStubBody(NSString *path) {
             @"/users/@me/delete",
             @"/premium/subscriptions",
             @"/auth/conditional/",
+            @"/messages-log/",
         ];
     });
     for (NSString *frag in emptyObjectFragments) {

@@ -306,7 +306,14 @@ function buildHandleOutgoingFrame() {
 
         // Opcode 1 (HEARTBEAT): ensure sequence number or null, never QoS object
         if (op === 1) {
-            const cleanSeq = typeof data === "number" ? data : (typeof this.seq === "number" ? this.seq : null);
+            const cleanSeq =
+                typeof data === "number"
+                    ? data
+                    : typeof data?.seq === "number"
+                        ? data.seq
+                        : typeof this.seq === "number"
+                            ? this.seq
+                            : null;
             return orig.call(this, 1, cleanSeq, ...rest);
         }
 
@@ -569,6 +576,42 @@ export function patchGatewaySocketPrototype(socketOrProto: any) {
                 return orig.call(this, wasClean, 4004, reason);
             }
             return orig.apply(this, args);
+        });
+    }
+
+    // 4b. Prevent user-only Flux store dispatch errors from triggering an infinite Gateway reconnect loop in Bot Mode,
+    // and log any reconnect/timeout/close triggers for diagnostics.
+    if (typeof proto.resetSocketOnDispatchError === "function") {
+        corePatcher.instead("resetSocketOnDispatchError", proto, function (this: any, args, orig) {
+            if (isSocketInBotMode(this)) {
+                const err = args[0];
+                const msg = err?.message ?? String(err ?? "unknown");
+                const stack = typeof err?.stack === "string" ? `\n${err.stack.slice(0, 600)}` : "";
+                logger.warn(`Suppressed resetSocketOnDispatchError in Bot Mode: ${msg}${stack}`);
+                return;
+            }
+            return orig.apply(this, args);
+        });
+    }
+    if (typeof proto._handleReconnect === "function") {
+        corePatcher.before("_handleReconnect", proto, function (this: any, args) {
+            if (isSocketInBotMode(this)) {
+                logger.warn(`Bot Gateway _handleReconnect called (args=${JSON.stringify(args ?? []).slice(0, 120)})`);
+            }
+        });
+    }
+    if (typeof proto._handleHeartbeatTimeout === "function") {
+        corePatcher.before("_handleHeartbeatTimeout", proto, function (this: any) {
+            if (isSocketInBotMode(this)) {
+                logger.warn(`Bot Gateway _handleHeartbeatTimeout called (seq=${String(this.seq ?? "?")}, acked=${String(this.heartbeatAck ?? "?")})`);
+            }
+        });
+    }
+    if (typeof proto.close === "function") {
+        corePatcher.before("close", proto, function (this: any, args) {
+            if (isSocketInBotMode(this)) {
+                logger.warn(`Bot Gateway close() called (args=${JSON.stringify(args ?? []).slice(0, 120)})`);
+            }
         });
     }
 

@@ -289,6 +289,7 @@ function resolveSyncBotMockRoute(
         "/collectibles-",
         "/premium-marketing",
         "/hypesquad",
+        "/messages-log/",
     ];
     for (const frag of emptyObjectFragments) {
         if (path.includes(frag)) {
@@ -657,30 +658,50 @@ export function installDiscordRestApiPatches() {
 
                 const bodyVal = typeof reqArg === "object" && reqArg ? reqArg.body : undefined;
                 const bodyText = bodyVal == null ? null : (typeof bodyVal === "string" ? bodyVal : JSON.stringify(bodyVal));
+                const cb = typeof args[1] === "function" ? args[1] : null;
+
+                const makeRestResponse = (mocked: MockResponse) => {
+                    const resObj = {
+                        ok: mocked.status >= 200 && mocked.status < 300,
+                        status: mocked.status,
+                        body: mocked.body,
+                        text: mocked.status === 204
+                            ? ""
+                            : typeof mocked.body === "string"
+                                ? mocked.body
+                                : JSON.stringify(mocked.body),
+                        headers: { "content-type": "application/json" },
+                    };
+                    if (cb) {
+                        try { cb(resObj); } catch { }
+                    }
+                    return resObj;
+                };
 
                 const syncMock = resolveSyncBotMockRoute(httpMethod, route, botToken, bodyText);
                 if (syncMock) {
-                    return Promise.resolve({
-                        ok: syncMock.status >= 200 && syncMock.status < 300,
-                        status: syncMock.status,
-                        body: syncMock.body,
-                        text: typeof syncMock.body === "string" ? syncMock.body : JSON.stringify(syncMock.body),
-                        headers: { "content-type": "application/json" },
-                    });
+                    return Promise.resolve(makeRestResponse(syncMock));
                 }
 
                 if (isAsyncCompositeRoute(httpMethod, route.apiPath)) {
                     log.info(`Intercepted ${httpMethod} ${route.apiPath}`);
                     return resolveBotMockOrCompositeRoute(httpMethod, route, botToken, bodyText).then(mocked => {
                         if (!mocked) return orig.apply(this, args);
-                        return {
-                            ok: mocked.status >= 200 && mocked.status < 300,
-                            status: mocked.status,
-                            body: mocked.body,
-                            text: typeof mocked.body === "string" ? mocked.body : JSON.stringify(mocked.body),
-                            headers: { "content-type": "application/json" },
-                        };
+                        if (route.apiPath.includes("threads/search") || route.apiPath.includes("post-data")) {
+                            const b: any = mocked.body;
+                            const count = Array.isArray(b?.threads)
+                                ? b.threads.length
+                                : b?.threads && typeof b.threads === "object"
+                                    ? Object.keys(b.threads).length
+                                    : 0;
+                            log.info(`Resolved ${httpMethod} ${route.apiPath} (items=${count})`);
+                        }
+                        return makeRestResponse(mocked);
                     });
+                }
+
+                if (route.apiPath.includes("thread") || route.apiPath.includes("post-data") || route.apiPath.includes("forum")) {
+                    log.info(`Pass-through ${httpMethod} ${route.apiPath}`);
                 }
 
                 return orig.apply(this, args);
